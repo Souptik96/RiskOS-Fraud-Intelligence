@@ -106,8 +106,8 @@ else:
 
 # Map UI labels to clients/IDs
 MODEL_LABELS = {
-    "Ministral-8B": {"id": DEFAULT_MODEL_ID, "client": lambda: client_ministral},
-    "Qwen2.5-Coder-32B": {"id": QWEN_MODEL_ID, "client": lambda: client_qwen},
+    "Mistral-7B-Instruct-v0.2": {"id": DEFAULT_MODEL_ID, "client": lambda: client_ministral},
+    "Qwen2.5-Coder-32B-Instruct": {"id": QWEN_MODEL_ID, "client": lambda: client_qwen},
 }
 
 # Minimal chat-style prompt wrapper for text_generation
