@@ -4,6 +4,7 @@ import tempfile
 from datetime import datetime
 import pandas as pd
 import gradio as gr
+from huggingface_hub import InferenceClient
 
 # local modules
 from database import DatabaseManager
@@ -33,6 +34,13 @@ slacknot = SlackNotifier(SLACK_WEBHOOK) if SLACK_WEBHOOK else None
 # simple in-memory session (for demo only)
 SESSIONS = {}
 
+# Chatbot model clients
+DEFAULT_MODEL = "mistralai/Ministral-8B-Instruct-2410"
+ALTERNATE_MODEL = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+client_ministral = InferenceClient(model=DEFAULT_MODEL, token=HF_TOKEN)
+client_qwen = InferenceClient(model=ALTERNATE_MODEL, token=HF_TOKEN)
+
+# Fraud Detector Functions (no changes needed)
 def register_user(username: str, password: str, email: str):
     ok = db.create_user(username=username, password=password, email=email)
     return "Registered" if ok else "Registration failed (username taken)."
@@ -71,7 +79,7 @@ def process_file(session_token: str, file, rag_query: str = ""):
     # velocity detection
     velocity_flags = detect_burst(df, window_minutes=10, threshold=5)
 
-    # run simple anomaly detection (z-score based) — small helper
+    # run simple anomaly detection (z-score based)
     amount_flags = []
     if len(df) > 5:
         mean = df['amount'].mean()
@@ -130,6 +138,28 @@ Context: {json.dumps(context, default=str)}
 
     return llm_output, all_flagged, report_paths, f"Found {len(all_flagged)} suspicious transactions."
 
+
+# Chatbot Functions
+def respond(message, history, model_choice):
+    if model_choice == "Ministral-8B":
+        client = client_ministral
+    else:
+        client = client_qwen
+
+    response_text = ""
+    for response in client.chat_completion(
+        messages=[{"role": "user", "content": message}],
+        max_tokens=512,
+        stream=True
+    ):
+        delta = response.choices[0].delta.content or ""
+        response_text += delta
+        yield response_text
+
+def user_submit(message, history, model_choice):
+    history = history + [[message, None]]
+    return "", history
+
 # Gradio UI
 with gr.Blocks(css=".output_json {height:300px;}") as demo:
     gr.Markdown("# 🔍 Fraud Detector Analyst — HF Spaces (Gradio)")
@@ -158,59 +188,23 @@ with gr.Blocks(css=".output_json {height:300px;}") as demo:
         flagged_out = gr.JSON(label="Flagged Transactions")
         reports_out = gr.JSON(label="Reports (paths)")
 
+    with gr.Tab("Chatbot"):
+        gr.Markdown("### 🛡 Fraud Detector Chatbot (Ministral/Qwen)")
+        chatbot = gr.Chatbot(height=400)
+        msg = gr.Textbox(label="Your message")
+        model_choice = gr.Radio(
+            ["Ministral-8B", "Qwen3-Coder-30B"], value="Ministral-8B", label="Select Model"
+        )
+
+    # Event handlers for Fraud Detector
     reg_btn.click(fn=register_user, inputs=[reg_user, reg_pass, reg_email], outputs=[reg_msg])
     login_btn.click(fn=login_user, inputs=[login_user_tb, login_pass_tb], outputs=[token_out, login_msg])
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, gr.Textbox(label="status")])
 
-if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860)
-
-import gradio as gr
-from huggingface_hub import InferenceClient
-
-# Get your HF API token from environment variable
-HF_TOKEN = os.getenv("HF_TOKEN")
-if not HF_TOKEN:
-    raise ValueError("Please set HF_TOKEN environment variable.")
-
-# Default model: Ministral-8B
-DEFAULT_MODEL = "mistralai/Ministral-8B-Instruct-2410"
-ALTERNATE_MODEL = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
-
-# Initialize clients
-client_ministral = InferenceClient(model=DEFAULT_MODEL, token=HF_TOKEN)
-client_qwen = InferenceClient(model=ALTERNATE_MODEL, token=HF_TOKEN)
-
-def respond(message, history, model_choice):
-    if model_choice == "Ministral-8B":
-        client = client_ministral
-    else:
-        client = client_qwen
-
-    response_text = ""
-    for response in client.chat_completion(
-        messages=[{"role": "user", "content": message}],
-        max_tokens=512,
-        stream=True
-    ):
-        delta = response.choices[0].delta.content or ""
-        response_text += delta
-        yield response_text
-
-with gr.Blocks() as demo:
-    gr.Markdown("# 🛡 Fraud Detector Chatbot (Ministral/Qwen)")
-
-    chatbot = gr.Chatbot(height=400)
-    msg = gr.Textbox(label="Your message")
-    model_choice = gr.Radio(
-        ["Ministral-8B", "Qwen3-Coder-30B"], value="Ministral-8B", label="Select Model"
+    # Event handlers for Chatbot
+    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]).then(
+        respond, [msg, chatbot, model_choice], chatbot
     )
 
-    def user_submit(message, history, model_choice):
-        history = history + [[message, None]]
-        return "", history
-
-    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]) \
-       .then(respond, [msg, chatbot, model_choice], chatbot)
-
-demo.queue().launch()
+if __name__ == "__main__":
+    demo.launch(server_name="0.0.0.0", server_port=7860)
