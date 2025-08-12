@@ -82,7 +82,6 @@ SESSIONS = {}
 # =========================
 # LLM Clients (Text Generation)
 # =========================
-# Keep your original models; we'll call text_generation (serverless) instead of chat_completion.
 DEFAULT_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.2"
 QWEN_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
 
@@ -104,17 +103,21 @@ if HF_TOKEN:
 else:
     print("⚠️ No HF_TOKEN provided - chatbot functionality will be limited")
 
-# Map UI labels to clients/IDs
+# FIXED: Match the model labels with what's used in the Gradio interface
 MODEL_LABELS = {
     "Mistral-7B-Instruct-v0.2": {"id": DEFAULT_MODEL_ID, "client": lambda: client_ministral},
     "Qwen2.5-Coder-32B-Instruct": {"id": QWEN_MODEL_ID, "client": lambda: client_qwen},
 }
 
-# Minimal chat-style prompt wrapper for text_generation
+# System prompt for chat completion
 SYSTEM_PROMPT = "You are a helpful fraud detection analyst AI. Be concise, clear, and practical."
-def build_prompt(user_msg: str) -> str:
-    # Simple role-style template; works well across instruct models
-    return f"<|system|>\n{SYSTEM_PROMPT}\n<|user|>\n{user_msg}\n<|assistant|>\n"
+
+def build_messages(user_msg: str) -> list:
+    # Chat completion format with system and user messages
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg}
+    ]
 
 # =========================
 # Fraud Detector Functions
@@ -267,7 +270,7 @@ Context: {json.dumps(context, default=str)}
         return f"❌ Processing error: {e}", {}, {}, ""
 
 # =========================
-# Chatbot (Text Generation)
+# Chatbot (Chat Completion)
 # =========================
 def respond(message, history, model_choice):
     # Guard: empty message
@@ -275,10 +278,14 @@ def respond(message, history, model_choice):
         yield history
         return
 
+    # Debug: print what model was selected
+    print(f"Selected model: '{model_choice}'")
+    print(f"Available models: {list(MODEL_LABELS.keys())}")
+
     # Resolve model/client
     info = MODEL_LABELS.get(model_choice)
     if not info:
-        history.append([message, "❌ Unknown model selected."])
+        history.append([message, f"❌ Unknown model selected: '{model_choice}'. Available: {list(MODEL_LABELS.keys())}"])
         yield history
         return
 
@@ -291,31 +298,38 @@ def respond(message, history, model_choice):
     # Add placeholder assistant message
     history.append([message, ""])
     try:
-        prompt = build_prompt(message)
+        messages = build_messages(message)
 
-        # Single-shot text generation (serverless)
-        out = client.text_generation(
-            prompt=prompt,
-            max_new_tokens=512,
+        # Use chat_completion instead of text_generation
+        response = client.chat_completion(
+            messages=messages,
+            max_tokens=512,
             temperature=0.7,
-            do_sample=True,
-            # repetition_penalty=1.1,  # optional tweak
+            # stream=False,  # Set to False for single response
         )
 
-        # Some providers return dict-like; most return str
-        text = out if isinstance(out, str) else str(out)
-
-        # Optionally strip the prefix up to the assistant tag if model echoes prompt
-        # This is a light heuristic; adjust if needed for your models
-        split_tok = "<|assistant|>"
-        if split_tok in text:
-            text = text.split(split_tok, 1)[-1].strip()
+        # Extract text from response
+        if hasattr(response, 'choices') and len(response.choices) > 0:
+            # Standard OpenAI-style response
+            text = response.choices[0].message.content
+        elif isinstance(response, dict) and 'choices' in response:
+            # Dict-style response
+            text = response['choices'][0]['message']['content']
+        elif hasattr(response, 'content'):
+            # Direct content attribute
+            text = response.content
+        elif isinstance(response, str):
+            # Direct string response
+            text = response
+        else:
+            # Fallback - convert to string
+            text = str(response)
 
         history[-1][1] = text.strip() if text else "❌ Empty response."
         yield history
 
     except Exception as e:
-        _log_ex("Chatbot text_generation failed", e)
+        _log_ex("Chatbot chat_completion failed", e)
         history[-1][1] = f"❌ Error: {e}"
         yield history
 
@@ -377,6 +391,7 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
                 placeholder="Ask about fraud patterns, transaction analysis, etc...",
                 scale=4
             )
+            # FIXED: Match the model choices with MODEL_LABELS keys
             model_choice = gr.Radio(
                 ["Mistral-7B-Instruct-v0.2", "Qwen2.5-Coder-32B-Instruct"],
                 value="Mistral-7B-Instruct-v0.2",
