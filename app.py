@@ -83,7 +83,7 @@ SESSIONS = {}
 # LLM Clients (Text Generation)
 # =========================
 # Keep your original models; we'll call text_generation (serverless) instead of chat_completion.
-DEFAULT_MODEL_ID = "mistralai/Ministral-8B-Instruct-2410"
+DEFAULT_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.2"
 QWEN_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
 
 client_ministral = None
@@ -378,8 +378,8 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
                 scale=4
             )
             model_choice = gr.Radio(
-                ["Ministral-7B", "Qwen2.5-Coder-32B"],
-                value="Ministral-7B",
+                ["Mistral-7B", "Qwen2.5-Coder-32B"],
+                value="Mistral-7B",
                 label="Select Model",
                 scale=1
             )
