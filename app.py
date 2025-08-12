@@ -1,64 +1,50 @@
+import os
 import gradio as gr
 from huggingface_hub import InferenceClient
 
-"""
-For more information on `huggingface_hub` Inference API support, please check the docs: https://huggingface.co/docs/huggingface_hub/v0.22.2/en/guides/inference
-"""
-client = InferenceClient("HuggingFaceH4/zephyr-7b-beta")
+# Get your HF API token from environment variable
+HF_TOKEN = os.getenv("HF_TOKEN")
+if not HF_TOKEN:
+    raise ValueError("Please set HF_TOKEN environment variable.")
 
+# Default model: Ministral-8B
+DEFAULT_MODEL = "mistralai/Ministral-8B-Instruct-2410"
+ALTERNATE_MODEL = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
 
-def respond(
-    message,
-    history: list[tuple[str, str]],
-    system_message,
-    max_tokens,
-    temperature,
-    top_p,
-):
-    messages = [{"role": "system", "content": system_message}]
+# Initialize clients
+client_ministral = InferenceClient(model=DEFAULT_MODEL, token=HF_TOKEN)
+client_qwen = InferenceClient(model=ALTERNATE_MODEL, token=HF_TOKEN)
 
-    for val in history:
-        if val[0]:
-            messages.append({"role": "user", "content": val[0]})
-        if val[1]:
-            messages.append({"role": "assistant", "content": val[1]})
+def respond(message, history, model_choice):
+    if model_choice == "Ministral-8B":
+        client = client_ministral
+    else:
+        client = client_qwen
 
-    messages.append({"role": "user", "content": message})
-
-    response = ""
-
-    for message in client.chat_completion(
-        messages,
-        max_tokens=max_tokens,
-        stream=True,
-        temperature=temperature,
-        top_p=top_p,
+    response_text = ""
+    for response in client.chat_completion(
+        messages=[{"role": "user", "content": message}],
+        max_tokens=512,
+        stream=True
     ):
-        token = message.choices[0].delta.content
+        delta = response.choices[0].delta.content or ""
+        response_text += delta
+        yield response_text
 
-        response += token
-        yield response
+with gr.Blocks() as demo:
+    gr.Markdown("# 🛡 Fraud Detector Chatbot (Ministral/Qwen)")
 
+    chatbot = gr.Chatbot(height=400)
+    msg = gr.Textbox(label="Your message")
+    model_choice = gr.Radio(
+        ["Ministral-8B", "Qwen3-Coder-30B"], value="Ministral-8B", label="Select Model"
+    )
 
-"""
-For information on how to customize the ChatInterface, peruse the gradio docs: https://www.gradio.app/docs/chatinterface
-"""
-demo = gr.ChatInterface(
-    respond,
-    additional_inputs=[
-        gr.Textbox(value="You are a friendly Chatbot.", label="System message"),
-        gr.Slider(minimum=1, maximum=2048, value=512, step=1, label="Max new tokens"),
-        gr.Slider(minimum=0.1, maximum=4.0, value=0.7, step=0.1, label="Temperature"),
-        gr.Slider(
-            minimum=0.1,
-            maximum=1.0,
-            value=0.95,
-            step=0.05,
-            label="Top-p (nucleus sampling)",
-        ),
-    ],
-)
+    def user_submit(message, history, model_choice):
+        history = history + [[message, None]]
+        return "", history
 
+    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]) \
+       .then(respond, [msg, chatbot, model_choice], chatbot)
 
-if __name__ == "__main__":
-        demo.launch(share = True)
+demo.queue().launch()
