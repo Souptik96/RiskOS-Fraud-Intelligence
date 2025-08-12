@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 gradio>=4.5
 langchain>=0.0.230
 huggingface-hub>=0.15.1
@@ -12,3 +13,6 @@ slack-sdk
 sendgrid
 requests
 tqdm
+=======
+huggingface_hub==0.25.2
+>>>>>>> e5e8209d0960e36a546985ba6fee94541ded8400
