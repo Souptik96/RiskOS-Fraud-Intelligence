@@ -4,18 +4,18 @@ emoji: 🔍
 colorFrom: red
 colorTo: red
 sdk: gradio
-sdk_version: 4.12.0
+sdk_version: 5.42.0
 app_file: app.py
 pinned: false
 license: apache-2.0
-python_version: 3.10
+python_version: 3.1
 suggested_hardware: cpu-upgrade
 tags:
-  - fraud-detection
-  - langchain
-  - machine-learning
-  - finance
-  - security
+- fraud-detection
+- langchain
+- machine-learning
+- finance
+- security
 short_description: AI-powered fraud detection with multi-model & RAG
 ---
 
@@ -73,4 +73,4 @@ The system uses the following models:
 - **ReportLab**: PDF report generation
 
 ## License
-Apache 2.0 
+Apache 2.0
