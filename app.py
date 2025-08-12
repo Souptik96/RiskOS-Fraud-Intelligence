@@ -224,39 +224,59 @@ Context: {json.dumps(context, default=str)}
         return f"❌ Processing error: {e}", {}, {}, ""
 
 # Chatbot Functions
-def respond(message, history, model_choice):
+def respond_to_message(message, history, model_choice):
     if not message.strip():
-        return history
+        return history, ""
     
+    # Determine which client to use
+    client = None
     if model_choice == "Ministral-8B" and client_ministral:
         client = client_ministral
     elif model_choice == "Qwen3-Coder-30B" and client_qwen:
         client = client_qwen
-    else:
-        # Fallback response
+    
+    if not client:
         history.append([message, "❌ Selected model not available. Please check HF_TOKEN configuration."])
-        return history
+        return history, ""
 
     try:
+        # Try different API methods based on what's available
         response_text = ""
-        for response in client.chat_completion(
-            messages=[{"role": "user", "content": message}],
-            max_tokens=512,
-            stream=True
-        ):
-            delta = response.choices[0].delta.content or ""
-            response_text += delta
+        
+        # Method 1: Try chat completion
+        try:
+            messages = [{"role": "user", "content": message}]
+            response = client.chat_completion(
+                messages=messages,
+                max_tokens=512,
+                temperature=0.7
+            )
+            if hasattr(response, 'choices') and len(response.choices) > 0:
+                response_text = response.choices[0].message.content
+        except:
+            # Method 2: Try text generation
+            try:
+                response_text = client.text_generation(
+                    message,
+                    max_new_tokens=512,
+                    temperature=0.7,
+                    do_sample=True,
+                    return_full_text=False
+                )
+            except:
+                # Method 3: Simple completion
+                response_text = client(message, max_length=512)
+        
+        if not response_text:
+            response_text = "I received your message but couldn't generate a proper response. Please try again."
         
         history.append([message, response_text])
-        return history
+        
     except Exception as e:
-        history.append([message, f"❌ Error: {e}"])
-        return history
-
-def user_submit(message, history, model_choice):
-    if message.strip():
-        history = respond(message, history, model_choice)
-    return "", history
+        error_msg = f"❌ Error: {str(e)[:100]}..."
+        history.append([message, error_msg])
+    
+    return history, ""
 
 # Gradio UI
 with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector Analyst") as demo:
@@ -322,7 +342,7 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, status_out])
 
     # Event handlers for Chatbot
-    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot])
+    msg.submit(respond_to_message, [msg, chatbot, model_choice], [chatbot, msg])
 
     # Add sample data format
     gr.Markdown("""
