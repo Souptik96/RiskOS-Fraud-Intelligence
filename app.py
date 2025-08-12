@@ -283,110 +283,38 @@ def _append_history(history, user, bot):
 def respond(message, history, model_choice):
     # Guard: empty message
     if not message or not message.strip():
-        yield history
-        return
+        return history
 
     # Resolve model/client
     info = MODEL_LABELS.get(model_choice)
     if not info:
-        history = _append_history(history, message, "❌ Unknown model selected.")
-        yield history
-        return
+        history.append([message, "❌ Unknown model selected."])
+        return history
 
     client = info["client"]()
     if client is None:
-        history = _append_history(history, message, "❌ Selected model not available. Check HF_TOKEN in Space secrets.")
-        yield history
-        return
-
-    # Add placeholder assistant message
-    history = _append_history(history, message, "")
+        history.append([message, "❌ Selected model not available. Check HF_TOKEN in Space secrets."])
+        return history
+    
+    history.append([message, None]) # Add user message with a None placeholder for the bot's response
+    
     try:
         response_text = ""
-
-        # Try streaming chat-completions first
-        try:
-            stream = client.chat_completion(
-                messages=[{"role": "user", "content": message}],
-                max_tokens=512,
-                stream=True,
-            )
-            for chunk in stream:
-                # Handle dict or object chunk formats defensively
-                delta = ""
-                try:
-                    # dict-like
-                    if isinstance(chunk, dict):
-                        choices = chunk.get("choices") or []
-                        if choices:
-                            delta = (choices[0].get("delta") or {}).get("content", "") or ""
-                    else:
-                        # object-like
-                        if hasattr(chunk, "choices") and chunk.choices:
-                            d = getattr(chunk.choices[0], "delta", None)
-                            if d is not None:
-                                delta = getattr(d, "content", "") or ""
-                except Exception as pe:
-                    _log_ex("Parsing streaming chunk failed", pe)
-                    delta = ""
-
-                if delta:
-                    response_text += delta
-                    history[-1][1] = response_text
-                    yield history
-
-            # If streaming produced nothing, fall back
-            if not response_text:
-                raise RuntimeError("Streaming returned no content; falling back.")
-        except Exception as stream_err:
-            _log_ex("Streaming chat_completion failed", stream_err)
-            # Fallback #1: non-streaming chat completion
-            try:
-                comp = client.chat_completion(
-                    messages=[{"role": "user", "content": message}],
-                    max_tokens=512,
-                    stream=False,
-                )
-                # Handle dict or object
-                text = ""
-                if isinstance(comp, dict):
-                    choices = comp.get("choices") or []
-                    if choices:
-                        text = (choices[0].get("message") or {}).get("content", "") or ""
-                else:
-                    if hasattr(comp, "choices") and comp.choices:
-                        msg = getattr(comp.choices[0], "message", None)
-                        if msg is not None:
-                            text = getattr(msg, "content", "") or ""
-                response_text = text or "❌ Empty response from model."
-                history[-1][1] = response_text
-                yield history
-            except Exception as comp_err:
-                _log_ex("Non-streaming chat_completion failed", comp_err)
-                # Fallback #2: text generation (for non-chat models)
-                try:
-                    tg = client.text_generation(
-                        prompt=message,
-                        max_new_tokens=512,
-                        temperature=0.7,
-                        do_sample=True,
-                    )
-                    response_text = tg if isinstance(tg, str) else str(tg)
-                    history[-1][1] = response_text
-                    yield history
-                except Exception as tg_err:
-                    _log_ex("text_generation fallback failed", tg_err)
-                    history[-1][1] = "❌ Error: LLM request failed. Check logs."
-                    yield history
-
+        stream = client.chat_completion(
+            messages=[{"role": "user", "content": message}],
+            max_tokens=512,
+            stream=True,
+        )
+        for chunk in stream:
+            delta = chunk.choices[0].delta.content or ""
+            response_text += delta
+            history[-1][1] = response_text # Update the last message in history
+            yield history
+            
     except Exception as e:
         _log_ex("Chatbot respond() failed", e)
-        history[-1][1] = f"❌ Error: {str(e)}"
+        history[-1][1] = f"❌ An error occurred: {str(e)}"
         yield history
-
-def user_submit(message, history, model_choice):
-    # clear the textbox but keep history as-is (respond will append)
-    return "", history
 
 # =========================
 # Gradio UI
