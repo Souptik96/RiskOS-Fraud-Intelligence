@@ -1,5 +1,4 @@
 import os
-<<<<<<< HEAD
 import json
 import tempfile
 from datetime import datetime
@@ -215,4 +214,3 @@ with gr.Blocks() as demo:
        .then(respond, [msg, chatbot, model_choice], chatbot)
 
 demo.queue().launch()
->>>>>>> e5e8209d0960e36a546985ba6fee94541ded8400
