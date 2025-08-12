@@ -16,7 +16,7 @@ tags:
 - machine-learning
 - finance
 - security
-short_description: AI-powered fraud detection with multi-model & RAG
+short_description: AI-powered fraud detection with multi-model & RAG.
 ---
 
 # 🔍 Enhanced Fraud Detection Agent
