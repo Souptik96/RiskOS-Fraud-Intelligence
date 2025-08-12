@@ -455,9 +455,12 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, status_out])
 
     # Event handlers for Chatbot
-    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]).then(
-        respond, [msg, chatbot, model_choice], chatbot
-    )
+    # msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]).then(
+    #    respond, [msg, chatbot, model_choice], chatbot )
+    
+    msg.submit(respond, [msg, chatbot, model_choice], chatbot).then(
+        lambda: "", None, msg)
+
 
     # Add sample data format
     gr.Markdown("""
