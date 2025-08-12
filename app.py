@@ -379,7 +379,7 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
             )
             model_choice = gr.Radio(
                 ["Mistral-7B-Instruct-v0.2", "Qwen2.5-Coder-32B-Instruct"],
-                value="Mistral-7B",
+                value="Mistral-7B-Instruct-v0.2",
                 label="Select Model",
                 scale=1
             )
