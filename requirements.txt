@@ -1,0 +1,14 @@
+gradio>=4.5
+langchain>=0.0.230
+huggingface-hub>=0.15.1
+sentence-transformers>=2.2.2
+chromadb>=0.3.24
+pandas
+reportlab
+fpdf
+sqlalchemy
+python-dotenv
+slack-sdk
+sendgrid
+requests
+tqdm
