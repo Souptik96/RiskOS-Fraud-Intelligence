@@ -8,7 +8,7 @@ sdk_version: 5.42.0
 app_file: app.py
 pinned: false
 license: apache-2.0
-python_version: 3.1
+python_version: 3.11
 suggested_hardware: cpu-upgrade
 tags:
 - fraud-detection
