@@ -2,7 +2,7 @@
 title: Enhanced Fraud Detector Agent
 emoji: 🔍
 colorFrom: red
-colorTo: orange
+colorTo: red
 sdk: gradio
 sdk_version: 4.12.0
 app_file: app.py
@@ -16,7 +16,7 @@ tags:
   - machine-learning
   - finance
   - security
-short_description: AI-powered fraud detection system with multi-model analysis and RAG capabilities
+short_description: AI-powered fraud detection with multi-model & RAG
 ---
 
 # 🔍 Enhanced Fraud Detection Agent
