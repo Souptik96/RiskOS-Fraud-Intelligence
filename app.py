@@ -224,59 +224,56 @@ Context: {json.dumps(context, default=str)}
         return f"❌ Processing error: {e}", {}, {}, ""
 
 # Chatbot Functions
-def respond_to_message(message, history, model_choice):
+def respond(message, history, model_choice):
     if not message.strip():
-        return history, ""
+        yield history
+        return
     
-    # Determine which client to use
-    client = None
     if model_choice == "Ministral-8B" and client_ministral:
         client = client_ministral
     elif model_choice == "Qwen3-Coder-30B" and client_qwen:
         client = client_qwen
-    
-    if not client:
+    else:
+        # Fallback response
         history.append([message, "❌ Selected model not available. Please check HF_TOKEN configuration."])
-        return history, ""
+        yield history
+        return
 
     try:
-        # Try different API methods based on what's available
+        # Add user message to history first
+        history.append([message, ""])
+        
         response_text = ""
-        
-        # Method 1: Try chat completion
+        # Try the streaming approach first
         try:
-            messages = [{"role": "user", "content": message}]
-            response = client.chat_completion(
-                messages=messages,
+            for response in client.chat_completion(
+                messages=[{"role": "user", "content": message}],
                 max_tokens=512,
-                temperature=0.7
-            )
-            if hasattr(response, 'choices') and len(response.choices) > 0:
-                response_text = response.choices[0].message.content
+                stream=True
+            ):
+                if hasattr(response, 'choices') and len(response.choices) > 0:
+                    delta = response.choices[0].delta.content or ""
+                    response_text += delta
+                    # Update the last message in history
+                    history[-1][1] = response_text
+                    yield history
         except:
-            # Method 2: Try text generation
-            try:
-                response_text = client.text_generation(
-                    message,
-                    max_new_tokens=512,
-                    temperature=0.7,
-                    do_sample=True,
-                    return_full_text=False
-                )
-            except:
-                # Method 3: Simple completion
-                response_text = client(message, max_length=512)
-        
-        if not response_text:
-            response_text = "I received your message but couldn't generate a proper response. Please try again."
-        
-        history.append([message, response_text])
+            # Fallback to non-streaming if streaming fails
+            response_text = client.text_generation(
+                message,
+                max_new_tokens=512,
+                temperature=0.7,
+                do_sample=True
+            )
+            history[-1][1] = response_text
+            yield history
         
     except Exception as e:
-        error_msg = f"❌ Error: {str(e)[:100]}..."
-        history.append([message, error_msg])
-    
-    return history, ""
+        history[-1][1] = f"❌ Error: {str(e)}"
+        yield history
+
+def user_submit(message, history, model_choice):
+    return "", history
 
 # Gradio UI
 with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector Analyst") as demo:
@@ -321,7 +318,7 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
         gr.Markdown("### 🛡 Fraud Detector Chatbot")
         gr.Markdown("Ask questions about fraud detection, transaction analysis, or get general assistance.")
         
-        chatbot = gr.Chatbot(height=400, show_label=False)
+        chatbot = gr.Chatbot(height=400, show_label=False, type="messages")
         
         with gr.Row():
             msg = gr.Textbox(
@@ -342,7 +339,9 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, status_out])
 
     # Event handlers for Chatbot
-    msg.submit(respond_to_message, [msg, chatbot, model_choice], [chatbot, msg])
+    msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]).then(
+        respond, [msg, chatbot, model_choice], chatbot
+    )
 
     # Add sample data format
     gr.Markdown("""
