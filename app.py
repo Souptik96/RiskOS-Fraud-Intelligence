@@ -1,6 +1,5 @@
 import os
 import json
-import tempfile
 from datetime import datetime
 import pandas as pd
 import gradio as gr
@@ -31,13 +30,16 @@ DB_PATH = os.path.join(DATA_DIR, "fraud_detector.db")
 VECTOR_DIR = os.path.join(DATA_DIR, "chroma_collection")
 
 # =========================
-# Initialize components
+# Utils / Logging
 # =========================
 def _log_ex(prefix: str, e: Exception):
     import traceback
     print(f"{prefix}: {e}")
     print(traceback.format_exc())
 
+# =========================
+# Initialize components
+# =========================
 try:
     db = DatabaseManager(DB_PATH)
     print("✅ Database initialized")
@@ -78,9 +80,10 @@ except Exception as e:
 SESSIONS = {}
 
 # =========================
-# LLM Clients
+# LLM Clients (Text Generation)
 # =========================
-DEFAULT_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.2"
+# Keep your original models; we'll call text_generation (serverless) instead of chat_completion.
+DEFAULT_MODEL_ID = "mistralai/Ministral-8B-Instruct-2410"
 QWEN_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
 
 client_ministral = None
@@ -88,13 +91,13 @@ client_qwen = None
 
 if HF_TOKEN:
     try:
-        client_ministral = InferenceClient(model=DEFAULT_MODEL_ID, token=HF_TOKEN)
+        client_ministral = InferenceClient(model=DEFAULT_MODEL_ID, token=HF_TOKEN, timeout=60)
         print(f"✅ Initialized HF client: {DEFAULT_MODEL_ID}")
     except Exception as e:
         _log_ex(f"⚠️ Failed to initialize {DEFAULT_MODEL_ID}", e)
 
     try:
-        client_qwen = InferenceClient(model=QWEN_MODEL_ID, token=HF_TOKEN)
+        client_qwen = InferenceClient(model=QWEN_MODEL_ID, token=HF_TOKEN, timeout=60)
         print(f"✅ Initialized HF client: {QWEN_MODEL_ID}")
     except Exception as e:
         _log_ex(f"⚠️ Failed to initialize {QWEN_MODEL_ID}", e)
@@ -107,16 +110,20 @@ MODEL_LABELS = {
     "Qwen2.5-Coder-32B": {"id": QWEN_MODEL_ID, "client": lambda: client_qwen},
 }
 
+# Minimal chat-style prompt wrapper for text_generation
+SYSTEM_PROMPT = "You are a helpful fraud detection analyst AI. Be concise, clear, and practical."
+def build_prompt(user_msg: str) -> str:
+    # Simple role-style template; works well across instruct models
+    return f"<|system|>\n{SYSTEM_PROMPT}\n<|user|>\n{user_msg}\n<|assistant|>\n"
+
 # =========================
 # Fraud Detector Functions
 # =========================
 def register_user(username: str, password: str, email: str):
     if not db:
         return "Database not available"
-
     if not username or not password:
         return "Username and password required"
-
     try:
         ok = db.create_user(username=username, password=password, email=email)
         return "✅ Registered successfully" if ok else "❌ Registration failed (username taken)."
@@ -126,10 +133,8 @@ def register_user(username: str, password: str, email: str):
 def login_user(username: str, password: str):
     if not db:
         return "", "Database not available"
-
     if not username or not password:
         return "", "Username and password required"
-
     try:
         user_id = db.authenticate_user(username, password)
         if user_id:
@@ -144,7 +149,6 @@ def login_user(username: str, password: str):
 def process_file(session_token: str, file, rag_query: str = ""):
     if session_token not in SESSIONS:
         return "❌ Please log in first", {}, {}, ""
-
     if not file:
         return "❌ Please upload a CSV file", {}, {}, ""
 
@@ -155,20 +159,17 @@ def process_file(session_token: str, file, rag_query: str = ""):
     except Exception as e:
         return f"❌ Error reading CSV: {e}", {}, {}, ""
 
-    # Basic validation
     required_cols = {"transaction_id", "timestamp", "amount", "description", "merchant"}
     if not required_cols.issubset(set(df.columns)):
         return f"❌ CSV missing required columns: {required_cols - set(df.columns)}", {}, {}, ""
 
     try:
-        # store transactions
         if db:
             try:
                 db.store_transactions(user_id, df)
             except Exception as e:
                 _log_ex("Storing transactions failed", e)
 
-        # add to RAG (texts + metadata)
         if rag:
             try:
                 texts = df.apply(
@@ -180,14 +181,12 @@ def process_file(session_token: str, file, rag_query: str = ""):
             except Exception as e:
                 _log_ex("RAG add failed", e)
 
-        # velocity detection
         try:
             velocity_flags = detect_burst(df, window_minutes=10, threshold=5)
         except Exception as e:
             _log_ex("Velocity detection failed", e)
             velocity_flags = []
 
-        # simple anomaly detection (z-score based)
         amount_flags = []
         try:
             if len(df) > 5:
@@ -207,7 +206,6 @@ def process_file(session_token: str, file, rag_query: str = ""):
 
         all_flagged = velocity_flags + amount_flags
 
-        # RAG lookup if requested
         rag_results = []
         if rag_query and rag:
             try:
@@ -215,7 +213,6 @@ def process_file(session_token: str, file, rag_query: str = ""):
             except Exception as e:
                 _log_ex("RAG query failed", e)
 
-        # Prepare prompt context
         context = {
             "num_transactions": len(df),
             "velocity_flags": len(velocity_flags),
@@ -227,7 +224,6 @@ You are a financial fraud analyst. Analyze the transactions and provide a concis
 Context: {json.dumps(context, default=str)}
 """
 
-        # pick model via router (Ministral -> default)
         llm_output = "Analysis complete. Check flagged transactions below."
         if model_router:
             try:
@@ -236,7 +232,6 @@ Context: {json.dumps(context, default=str)}
                 _log_ex("Model router run failed", e)
                 llm_output = f"AI analysis unavailable. Manual review recommended for {len(all_flagged)} flagged transactions."
 
-        # generate reports if flagged
         report_paths = {}
         if all_flagged:
             ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
@@ -250,7 +245,6 @@ Context: {json.dumps(context, default=str)}
             except Exception as e:
                 _log_ex("Report generation failed", e)
 
-            # send alerts
             try:
                 admin = ADMIN_EMAIL
                 if admin and emailer:
@@ -273,48 +267,61 @@ Context: {json.dumps(context, default=str)}
         return f"❌ Processing error: {e}", {}, {}, ""
 
 # =========================
-# Chatbot Functions
+# Chatbot (Text Generation)
 # =========================
-def _append_history(history, user, bot):
-    """history is a list of [user, bot] tuples for gr.Chatbot default type"""
-    history.append([user, bot])
-    return history
-
 def respond(message, history, model_choice):
     # Guard: empty message
     if not message or not message.strip():
-        return history
+        yield history
+        return
 
     # Resolve model/client
     info = MODEL_LABELS.get(model_choice)
     if not info:
         history.append([message, "❌ Unknown model selected."])
-        return history
+        yield history
+        return
 
     client = info["client"]()
     if client is None:
         history.append([message, "❌ Selected model not available. Check HF_TOKEN in Space secrets."])
-        return history
-    
-    history.append([message, None]) # Add user message with a None placeholder for the bot's response
-    
-    try:
-        response_text = ""
-        stream = client.chat_completion(
-            messages=[{"role": "user", "content": message}],
-            max_tokens=512,
-            stream=True,
-        )
-        for chunk in stream:
-            delta = chunk.choices[0].delta.content or ""
-            response_text += delta
-            history[-1][1] = response_text # Update the last message in history
-            yield history
-            
-    except Exception as e:
-        _log_ex("Chatbot respond() failed", e)
-        history[-1][1] = f"❌ An error occurred: {str(e)}"
         yield history
+        return
+
+    # Add placeholder assistant message
+    history.append([message, ""])
+    try:
+        prompt = build_prompt(message)
+
+        # Single-shot text generation (serverless)
+        out = client.text_generation(
+            prompt=prompt,
+            max_new_tokens=512,
+            temperature=0.7,
+            do_sample=True,
+            # repetition_penalty=1.1,  # optional tweak
+        )
+
+        # Some providers return dict-like; most return str
+        text = out if isinstance(out, str) else str(out)
+
+        # Optionally strip the prefix up to the assistant tag if model echoes prompt
+        # This is a light heuristic; adjust if needed for your models
+        split_tok = "<|assistant|>"
+        if split_tok in text:
+            text = text.split(split_tok, 1)[-1].strip()
+
+        history[-1][1] = text.strip() if text else "❌ Empty response."
+        yield history
+
+    except Exception as e:
+        _log_ex("Chatbot text_generation failed", e)
+        history[-1][1] = f"❌ Error: {e}"
+        yield history
+
+def user_submit(message, history, model_choice):
+    # clear the textbox but keep history as-is (respond will append)
+    return "", history
 
 # =========================
 # Gradio UI
@@ -382,13 +389,10 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     login_btn.click(fn=login_user, inputs=[login_user_tb, login_pass_tb], outputs=[token_out, login_msg])
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, status_out])
 
-    # Event handlers for Chatbot
-    # msg.submit(user_submit, [msg, chatbot, model_choice], [msg, chatbot]).then(
-    #    respond, [msg, chatbot, model_choice], chatbot )
-    
+    # Event handlers for Chatbot (call respond first, then clear input)
     msg.submit(respond, [msg, chatbot, model_choice], chatbot).then(
-        lambda: "", None, msg)
-
+        lambda: "", None, msg
+    )
 
     # Add sample data format
     gr.Markdown("""
@@ -402,5 +406,4 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     """)
 
 if __name__ == "__main__":
-    # Launch with public iface in Spaces
     demo.launch(server_name="0.0.0.0", server_port=7860)
