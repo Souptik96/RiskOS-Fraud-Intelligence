@@ -269,73 +269,142 @@ def process_file(session_token: str, file, rag_query: str = ""):
             "rag_snippets": rag_results[:3]
         }
         
-        # Generate AI analysis with fallback options
-        llm_output = "Analysis complete. Check flagged transactions below."
+        # Generate AI analysis with multiple fallback options
+        llm_output = None
         
-        # Try model_router first
+        # Try 1: Model router
         if model_router:
             try:
                 prompt = f"""
-You are a financial fraud analyst. Analyze the transactions and provide a concise report and remediation steps.
-Context: {json.dumps(context, default=str)}
+Analyze these fraud detection results and provide a concise risk assessment:
+
+Transaction Summary:
+- Total transactions: {len(df)}
+- Velocity anomalies: {len(velocity_flags)} transactions
+- Amount anomalies: {len(amount_flags)} transactions
+- Total flagged: {len(all_flagged)} transactions
+
+Please provide:
+1. Risk level (LOW/MEDIUM/HIGH)
+2. Key findings
+3. Recommended actions
+4. Next steps
+
+Keep response under 300 words.
 """
                 llm_output = model_router.run(prompt, task="analysis")
-                print("✅ Model router analysis successful")
+                if llm_output and not llm_output.startswith("Error"):
+                    print("✅ Model router analysis successful")
+                else:
+                    print(f"⚠️ Model router returned error: {llm_output}")
+                    llm_output = None
             except Exception as e:
                 _log_ex("Model router run failed", e)
                 llm_output = None
         
-        # Fallback to direct HF client if model_router fails
-        if llm_output is None or llm_output == "Analysis complete. Check flagged transactions below.":
+        # Try 2: Direct HF client (Mistral)
+        if llm_output is None and client_ministral:
             try:
-                if client_ministral:  # Try Mistral first
-                    messages = build_messages(f"""
+                messages = build_messages(f"""
 Analyze these fraud detection results:
 - Total transactions: {len(df)}
 - Velocity anomalies: {len(velocity_flags)} 
 - Amount anomalies: {len(amount_flags)}
 - Total flagged: {len(all_flagged)}
 
-Provide a brief risk assessment and recommend next steps.
+Provide a brief risk assessment and recommend next steps. Keep it under 250 words.
 """)
-                    response = client_ministral.chat_completion(
-                        messages=messages,
-                        max_tokens=300,
-                        temperature=0.3
-                    )
-                    
-                    # Extract response text
-                    if hasattr(response, 'choices') and len(response.choices) > 0:
-                        llm_output = response.choices[0].message.content
-                    elif isinstance(response, dict) and 'choices' in response:
-                        llm_output = response['choices'][0]['message']['content']
-                    else:
-                        llm_output = str(response)
-                    
-                    print("✅ Direct HF client analysis successful")
+                response = client_ministral.chat_completion(
+                    messages=messages,
+                    max_tokens=300,
+                    temperature=0.3
+                )
+                
+                # Extract response text
+                if hasattr(response, 'choices') and len(response.choices) > 0:
+                    llm_output = response.choices[0].message.content
+                elif isinstance(response, dict) and 'choices' in response:
+                    llm_output = response['choices'][0]['message']['content']
+                else:
+                    llm_output = str(response)
+                
+                if llm_output and llm_output.strip():
+                    print("✅ Direct HF client (Mistral) analysis successful")
+                else:
+                    llm_output = None
                 
             except Exception as e:
-                _log_ex("Direct HF client analysis failed", e)
-                # Final fallback with detailed context
-                llm_output = f"""
+                _log_ex("Direct HF client (Mistral) analysis failed", e)
+                llm_output = None
+        
+        # Try 3: Direct HF client (Qwen)
+        if llm_output is None and client_qwen:
+            try:
+                messages = build_messages(f"""
+Fraud Analysis Request:
+Transactions: {len(df)} total, {len(all_flagged)} flagged
+Velocity alerts: {len(velocity_flags)}
+Amount alerts: {len(amount_flags)}
+
+Provide risk assessment and recommendations.
+""")
+                response = client_qwen.chat_completion(
+                    messages=messages,
+                    max_tokens=250,
+                    temperature=0.3
+                )
+                
+                # Extract response text
+                if hasattr(response, 'choices') and len(response.choices) > 0:
+                    llm_output = response.choices[0].message.content
+                elif isinstance(response, dict) and 'choices' in response:
+                    llm_output = response['choices'][0]['message']['content']
+                else:
+                    llm_output = str(response)
+                
+                if llm_output and llm_output.strip():
+                    print("✅ Direct HF client (Qwen) analysis successful")
+                else:
+                    llm_output = None
+                    
+            except Exception as e:
+                _log_ex("Direct HF client (Qwen) analysis failed", e)
+                llm_output = None
+        
+        # Final fallback: Structured report
+        if llm_output is None:
+            print("⚠️ All AI models failed, using structured fallback")
+            risk_level = "HIGH" if len(all_flagged) > 5 else "MEDIUM" if len(all_flagged) > 0 else "LOW"
+            risk_color = "🔴" if risk_level == "HIGH" else "🟡" if risk_level == "MEDIUM" else "🟢"
+            
+            llm_output = f"""
 🔍 FRAUD ANALYSIS REPORT
 
-📊 Transaction Summary:
-• Total transactions processed: {len(df)}
-• Transactions flagged: {len(all_flagged)}
-• Velocity anomalies detected: {len(velocity_flags)}
-• Amount anomalies detected: {len(amount_flags)}
+📊 **Transaction Summary:**
+• Total transactions processed: {len(df):,}
+• Suspicious transactions flagged: {len(all_flagged)}
+• Velocity pattern anomalies: {len(velocity_flags)}
+• Amount-based anomalies: {len(amount_flags)}
 
-⚠️ Risk Assessment:
-{"• HIGH RISK - Multiple fraud indicators detected" if len(all_flagged) > 5 else "• MEDIUM RISK - Some suspicious patterns found" if len(all_flagged) > 0 else "• LOW RISK - No major anomalies detected"}
+{risk_color} **Risk Assessment: {risk_level} RISK**
 
-🎯 Recommended Actions:
-{"• Immediate manual review required\n• Consider blocking suspicious accounts\n• Notify compliance team" if len(all_flagged) > 3 else "• Review flagged transactions\n• Monitor for additional patterns" if len(all_flagged) > 0 else "• Continue standard monitoring"}
+🎯 **Key Findings:**
+{"• Multiple fraud indicators detected across transactions" if len(all_flagged) > 3 else "• Some suspicious patterns identified" if len(all_flagged) > 0 else "• No major anomalies detected in transaction patterns"}
+{"• High velocity transactions may indicate automated attacks" if len(velocity_flags) > 2 else ""}
+{"• Unusual amount patterns suggest potential fraud" if len(amount_flags) > 2 else ""}
 
-📋 Next Steps:
-• Review detailed flagged transactions below
-• Download reports for compliance records
-• Set up additional monitoring if needed
+📋 **Recommended Actions:**
+{"• IMMEDIATE: Manual review of all flagged transactions required" if len(all_flagged) > 3 else "• Review flagged transactions within 24 hours" if len(all_flagged) > 0 else "• Continue standard monitoring procedures"}
+{"• URGENT: Consider temporarily blocking high-risk accounts" if len(all_flagged) > 5 else ""}
+{"• Notify compliance team and document findings" if len(all_flagged) > 1 else ""}
+• Download detailed reports for compliance records
+• {"Set up enhanced monitoring for similar patterns" if len(all_flagged) > 0 else "Maintain current monitoring protocols"}
+
+🔄 **Next Steps:**
+1. Review detailed flagged transactions in the results below
+2. Cross-reference with historical fraud cases
+3. {"Implement additional transaction controls" if len(all_flagged) > 2 else "Continue monitoring"}
+4. Schedule follow-up analysis in 24-48 hours
 """
 
         # Generate reports
