@@ -127,10 +127,18 @@ def register_user(username: str, password: str, email: str):
         return "Database not available"
     if not username or not password:
         return "Username and password required"
+    
+    print(f"🔄 Attempting to register user: '{username}'")
     try:
         ok = db.create_user(username=username, password=password, email=email)
-        return "✅ Registered successfully" if ok else "❌ Registration failed (username taken)."
+        if ok:
+            # Debug: List all users after registration
+            db.list_users()
+            return "✅ Registered successfully"
+        else:
+            return "❌ Registration failed (username taken or database error)"
     except Exception as e:
+        print(f"Registration error: {e}")
         return f"❌ Registration error: {e}"
 
 def login_user(username: str, password: str):
@@ -138,16 +146,34 @@ def login_user(username: str, password: str):
         return "", "Database not available"
     if not username or not password:
         return "", "Username and password required"
+    
+    print(f"🔄 Attempting to login user: '{username}'")
     try:
+        # Debug: List all users before authentication
+        db.list_users()
+        
         user_id = db.authenticate_user(username, password)
         if user_id:
             token = f"session-{user_id}-{int(datetime.utcnow().timestamp())}"
             SESSIONS[token] = user_id
-            return token, f"✅ Logged in as {username}"
+            print(f"✅ Login successful. Token: {token}")
+            return token, f"✅ Logged in as {username} (ID: {user_id})"
         else:
-            return "", "❌ Invalid credentials"
+            return "", "❌ Invalid credentials - please check username and password"
     except Exception as e:
+        print(f"Login error: {e}")
         return "", f"❌ Login error: {e}"
+
+def debug_database():
+    """Debug function to check database state"""
+    if not db:
+        return "Database not available"
+    
+    try:
+        users = db.list_users()
+        return f"Found {len(users)} users in database"
+    except Exception as e:
+        return f"Error checking database: {e}"
 
 def process_file(session_token: str, file, rag_query: str = ""):
     if session_token not in SESSIONS:
@@ -156,23 +182,34 @@ def process_file(session_token: str, file, rag_query: str = ""):
         return "❌ Please upload a CSV file", {}, {}, ""
 
     user_id = SESSIONS[session_token]
+    print(f"🔄 Processing file for user {user_id}")
 
     try:
-        df = pd.read_csv(file.name)
-    except Exception as e:
-        return f"❌ Error reading CSV: {e}", {}, {}, ""
+        # Read CSV file
+        try:
+            df = pd.read_csv(file.name)
+            print(f"✅ CSV loaded successfully: {len(df)} rows, {len(df.columns)} columns")
+        except Exception as e:
+            print(f"❌ CSV reading failed: {e}")
+            return f"❌ Error reading CSV: {e}", {}, {}, ""
 
-    required_cols = {"transaction_id", "timestamp", "amount", "description", "merchant"}
-    if not required_cols.issubset(set(df.columns)):
-        return f"❌ CSV missing required columns: {required_cols - set(df.columns)}", {}, {}, ""
+        # Validate required columns
+        required_cols = {"transaction_id", "timestamp", "amount", "description", "merchant"}
+        missing_cols = required_cols - set(df.columns)
+        if missing_cols:
+            return f"❌ CSV missing required columns: {missing_cols}", {}, {}, ""
+        
+        print(f"✅ CSV validation passed")
 
-    try:
+        # Store transactions in database
         if db:
             try:
                 db.store_transactions(user_id, df)
+                print("✅ Transactions stored in database")
             except Exception as e:
                 _log_ex("Storing transactions failed", e)
 
+        # Add to RAG store
         if rag:
             try:
                 texts = df.apply(
@@ -181,15 +218,19 @@ def process_file(session_token: str, file, rag_query: str = ""):
                 ).tolist()
                 metadatas = df.to_dict(orient="records")
                 rag.add(texts=texts, metadatas=metadatas)
+                print("✅ Transactions added to RAG store")
             except Exception as e:
                 _log_ex("RAG add failed", e)
 
+        # Velocity detection
+        velocity_flags = []
         try:
             velocity_flags = detect_burst(df, window_minutes=10, threshold=5)
+            print(f"✅ Velocity detection completed: {len(velocity_flags)} flags")
         except Exception as e:
             _log_ex("Velocity detection failed", e)
-            velocity_flags = []
 
+        # Amount anomaly detection
         amount_flags = []
         try:
             if len(df) > 5:
@@ -204,50 +245,116 @@ def process_file(session_token: str, file, rag_query: str = ""):
                             "risk_factor": "amount_anomaly",
                             "risk_score": float(min(z/3.0, 1.0))
                         })
+            print(f"✅ Amount anomaly detection completed: {len(amount_flags)} flags")
         except Exception as e:
             _log_ex("Amount anomaly detection failed", e)
 
         all_flagged = velocity_flags + amount_flags
+        print(f"📊 Total flagged transactions: {len(all_flagged)}")
 
+        # RAG query processing
         rag_results = []
         if rag_query and rag:
             try:
                 rag_results = rag.query(rag_query, k=5)
+                print(f"✅ RAG query completed: {len(rag_results)} results")
             except Exception as e:
                 _log_ex("RAG query failed", e)
 
+        # AI Analysis with multiple fallbacks
         context = {
             "num_transactions": len(df),
             "velocity_flags": len(velocity_flags),
             "amount_flags": len(amount_flags),
             "rag_snippets": rag_results[:3]
         }
-        prompt = f"""
+        
+        # Generate AI analysis with fallback options
+        llm_output = "Analysis complete. Check flagged transactions below."
+        
+        # Try model_router first
+        if model_router:
+            try:
+                prompt = f"""
 You are a financial fraud analyst. Analyze the transactions and provide a concise report and remediation steps.
 Context: {json.dumps(context, default=str)}
 """
-
-        llm_output = "Analysis complete. Check flagged transactions below."
-        if model_router:
-            try:
                 llm_output = model_router.run(prompt, task="analysis")
+                print("✅ Model router analysis successful")
             except Exception as e:
                 _log_ex("Model router run failed", e)
-                llm_output = f"AI analysis unavailable. Manual review recommended for {len(all_flagged)} flagged transactions."
+                llm_output = None
+        
+        # Fallback to direct HF client if model_router fails
+        if llm_output is None or llm_output == "Analysis complete. Check flagged transactions below.":
+            try:
+                if client_ministral:  # Try Mistral first
+                    messages = build_messages(f"""
+Analyze these fraud detection results:
+- Total transactions: {len(df)}
+- Velocity anomalies: {len(velocity_flags)} 
+- Amount anomalies: {len(amount_flags)}
+- Total flagged: {len(all_flagged)}
 
+Provide a brief risk assessment and recommend next steps.
+""")
+                    response = client_ministral.chat_completion(
+                        messages=messages,
+                        max_tokens=300,
+                        temperature=0.3
+                    )
+                    
+                    # Extract response text
+                    if hasattr(response, 'choices') and len(response.choices) > 0:
+                        llm_output = response.choices[0].message.content
+                    elif isinstance(response, dict) and 'choices' in response:
+                        llm_output = response['choices'][0]['message']['content']
+                    else:
+                        llm_output = str(response)
+                    
+                    print("✅ Direct HF client analysis successful")
+                
+            except Exception as e:
+                _log_ex("Direct HF client analysis failed", e)
+                # Final fallback with detailed context
+                llm_output = f"""
+🔍 FRAUD ANALYSIS REPORT
+
+📊 Transaction Summary:
+• Total transactions processed: {len(df)}
+• Transactions flagged: {len(all_flagged)}
+• Velocity anomalies detected: {len(velocity_flags)}
+• Amount anomalies detected: {len(amount_flags)}
+
+⚠️ Risk Assessment:
+{"• HIGH RISK - Multiple fraud indicators detected" if len(all_flagged) > 5 else "• MEDIUM RISK - Some suspicious patterns found" if len(all_flagged) > 0 else "• LOW RISK - No major anomalies detected"}
+
+🎯 Recommended Actions:
+{"• Immediate manual review required\n• Consider blocking suspicious accounts\n• Notify compliance team" if len(all_flagged) > 3 else "• Review flagged transactions\n• Monitor for additional patterns" if len(all_flagged) > 0 else "• Continue standard monitoring"}
+
+📋 Next Steps:
+• Review detailed flagged transactions below
+• Download reports for compliance records
+• Set up additional monitoring if needed
+"""
+
+        # Generate reports
         report_paths = {}
         if all_flagged:
-            ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-            csv_path = os.path.join(DATA_DIR, f"fraud_report_{user_id}_{ts}.csv")
-            pdf_path = os.path.join(DATA_DIR, f"fraud_report_{user_id}_{ts}.pdf")
-
             try:
+                ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+                csv_path = os.path.join(DATA_DIR, f"fraud_report_{user_id}_{ts}.csv")
+                pdf_path = os.path.join(DATA_DIR, f"fraud_report_{user_id}_{ts}.pdf")
+
                 generate_csv_report(all_flagged, csv_path)
                 generate_pdf_report(all_flagged, pdf_path)
                 report_paths = {"csv": csv_path, "pdf": pdf_path}
+                print(f"✅ Reports generated: CSV and PDF")
             except Exception as e:
                 _log_ex("Report generation failed", e)
 
+        # Send alerts
+        if all_flagged:
             try:
                 admin = ADMIN_EMAIL
                 if admin and emailer:
@@ -255,19 +362,22 @@ Context: {json.dumps(context, default=str)}
                         recipient=admin,
                         subject=f"Fraud Alert for user {user_id}",
                         body=f"Detected {len(all_flagged)} suspicious txns. See attached.",
-                        attachment=pdf_path
+                        attachment=pdf_path if 'pdf_path' in locals() else None
                     )
                 if slacknot:
                     slacknot.send(f"Fraud Alert: user {user_id} has {len(all_flagged)} flagged transactions.")
+                print("✅ Alerts sent")
             except Exception as e:
                 _log_ex("Alert sending failed", e)
 
         status_msg = f"✅ Analysis complete. Found {len(all_flagged)} suspicious transactions."
+        print(f"🎉 Processing completed successfully")
         return llm_output, all_flagged, report_paths, status_msg
 
     except Exception as e:
-        _log_ex("Processing error", e)
-        return f"❌ Processing error: {e}", {}, {}, ""
+        error_msg = f"❌ Processing error: {e}"
+        _log_ex("Overall processing error", e)
+        return error_msg, {}, {}, ""
 
 # =========================
 # Chatbot (Chat Completion)
@@ -360,6 +470,11 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
         login_btn = gr.Button("🔑 Login", variant="primary")
         token_out = gr.Textbox(label="Session Token", interactive=False)
         login_msg = gr.Textbox(label="Login Status", interactive=False)
+        
+        # Debug section
+        gr.Markdown("### 🐛 Debug (for troubleshooting)")
+        debug_btn = gr.Button("📋 Check Database", variant="secondary")
+        debug_msg = gr.Textbox(label="Debug Info", interactive=False)
 
     with gr.Tab("📊 Fraud Analysis"):
         gr.Markdown("### Upload Transaction Data")
@@ -402,6 +517,7 @@ with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector An
     # Event handlers for Fraud Detector
     reg_btn.click(fn=register_user, inputs=[reg_user, reg_pass, reg_email], outputs=[reg_msg])
     login_btn.click(fn=login_user, inputs=[login_user_tb, login_pass_tb], outputs=[token_out, login_msg])
+    debug_btn.click(fn=debug_database, inputs=[], outputs=[debug_msg])
     analyze_btn.click(fn=process_file, inputs=[session_token_tb, csv_file, rag_query_tb], outputs=[analysis_out, flagged_out, reports_out, status_out])
 
     # Event handlers for Chatbot (call respond first, then clear input)
