@@ -520,7 +520,7 @@ def user_submit(message, history, model_choice):
 # Gradio UI
 # =========================
 with gr.Blocks(css=".output_json {height:300px;}", title="🔍 Fraud Detector Analyst") as demo:
-    gr.Markdown("# 🔍 Fraud Detector Analyst — HF Spaces (Gradio)")
+    gr.Markdown("# 🔍 Fraud Detector Analyst")
     gr.Markdown("Upload transaction data to detect fraud patterns using AI analysis and velocity detection.")
 
     with gr.Tab("🔐 Authentication"):
