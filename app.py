@@ -338,21 +338,104 @@ Assistant:"""
         return history, ""
 
 # -------------------------
+# Front Page Navigation Functions
+# -------------------------
+def show_overview():
+    return gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+
+def show_transaction_fraud():
+    return gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+
+def show_kyc_analysis():
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+
+def show_sanctions_check():
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False)
+
+def show_credit_risk():
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False)
+
+def show_ai_consultant():
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True)
+
+# -------------------------
 # Gradio Interface
 # -------------------------
 with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") as demo:
-    gr.Markdown("""
-    # 🛡️ Fraud Detector Analyst (Multi-Module Risk Platform)
     
-    **Comprehensive Risk Intelligence Platform** featuring:
-    - 📊 Transaction Fraud Detection
-    - 🆔 KYC Identity Fraud Analysis  
-    - 🌍 Sanctions & PEP Screening
-    - 💳 Credit Risk Assessment
-    - 💬 AI-Powered Risk Consultant
-    """)
+    # Overview/Front Page
+    with gr.Column(visible=True) as overview_section:
+        gr.Markdown("""
+        # 🛡️ Fraud Detector Analyst
+        ## Multi-Module Risk Intelligence Platform
+        
+        Welcome to the comprehensive fraud detection and risk management platform powered by AI. 
+        Choose a module below to get started with your risk analysis.
+        """)
+        
+        with gr.Row():
+            with gr.Column():
+                gr.Markdown("### 🔍 Detection Modules")
+                
+                transaction_btn = gr.Button(
+                    "📊 Transaction Fraud Detection",
+                    size="lg",
+                    variant="primary"
+                )
+                gr.Markdown("*Detect suspicious transaction patterns and anomalies*")
+                
+                kyc_btn = gr.Button(
+                    "🆔 KYC Identity Fraud Analysis", 
+                    size="lg",
+                    variant="primary"
+                )
+                gr.Markdown("*Identify duplicate accounts and synthetic identities*")
+                
+                sanctions_btn = gr.Button(
+                    "🌍 Sanctions & PEP Screening",
+                    size="lg", 
+                    variant="primary"
+                )
+                gr.Markdown("*Screen customers against global sanctions lists*")
+                
+            with gr.Column():
+                gr.Markdown("### 🎯 Assessment Tools")
+                
+                credit_btn = gr.Button(
+                    "💳 Credit Risk Assessment",
+                    size="lg",
+                    variant="primary"
+                )
+                gr.Markdown("*Evaluate credit risk and default probability*")
+                
+                ai_btn = gr.Button(
+                    "💬 AI-Powered Risk Consultant",
+                    size="lg",
+                    variant="secondary"
+                )
+                gr.Markdown("*Get expert guidance on fraud and risk management*")
+        
+        gr.Markdown("""
+        ---
+        ### 🚀 Quick Start Guide
+        1. **Choose a module** from the buttons above based on your analysis needs
+        2. **Upload your CSV data** following the format requirements  
+        3. **Review AI-powered insights** and flagged records
+        4. **Download results** for further investigation
+        
+        ### 📋 Supported Data Formats
+        - **Transactions**: `customer_id, amount, merchant_category, timestamp`
+        - **KYC Records**: `customer_id, name, email, phone, dob, address`
+        - **Customer Lists**: `customer_id, name, dob, country`
+        - **Credit Profiles**: `customer_id, credit_score, utilization_rate, income`
+        """)
+    
+    # Navigation Back Button (for all modules)
+    back_btn = gr.Button("← Back to Main Menu", visible=False, variant="secondary")
 
-    with gr.Tab("📊 Transaction Fraud"):
+    # Transaction Fraud Module
+    with gr.Column(visible=False) as transaction_section:
+        gr.Markdown("## 📊 Transaction Fraud Detection")
         gr.Markdown("### Upload transaction data to detect fraudulent patterns")
         with gr.Row():
             trans_file = gr.File(
@@ -386,7 +469,9 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[trans_results, trans_summary, trans_stats]
         )
 
-    with gr.Tab("🆔 KYC Fraud Analysis"):
+    # KYC Fraud Module  
+    with gr.Column(visible=False) as kyc_section:
+        gr.Markdown("## 🆔 KYC Identity Fraud Analysis")
         gr.Markdown("### Detect identity fraud and synthetic accounts in customer onboarding data")
         with gr.Row():
             kyc_file = gr.File(
@@ -420,7 +505,9 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[kyc_results, kyc_summary, kyc_stats]
         )
 
-    with gr.Tab("🌍 Sanctions Check"):
+    # Sanctions Check Module
+    with gr.Column(visible=False) as sanctions_section:
+        gr.Markdown("## 🌍 Sanctions & PEP Screening") 
         gr.Markdown("### Screen customers against sanctions lists and PEP databases")
         with gr.Row():
             sanctions_customer_file = gr.File(
@@ -459,7 +546,9 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[sanctions_results, sanctions_summary, sanctions_stats]
         )
 
-    with gr.Tab("💳 Credit Risk"):
+    # Credit Risk Module
+    with gr.Column(visible=False) as credit_section:
+        gr.Markdown("## 💳 Credit Risk Assessment")
         gr.Markdown("### Assess credit risk and default probability for loan applicants")
         with gr.Row():
             credit_file = gr.File(
@@ -493,7 +582,9 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[credit_results, credit_summary, credit_stats]
         )
 
-    with gr.Tab("💬 AI Risk Consultant"):
+    # AI Consultant Module
+    with gr.Column(visible=False) as ai_section:
+        gr.Markdown("## 💬 AI-Powered Risk Consultant")
         gr.Markdown("### Chat with our AI expert about fraud detection and risk management")
         
         model_choice = gr.Dropdown(
@@ -528,17 +619,49 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[chatbot, msg]
         )
 
-    # Footer
-    gr.Markdown("""
-    ---
-    **⚠️ Disclaimer:** This tool is for demonstration purposes. Always validate results with domain experts and comply with relevant regulations.
+    # Button Event Handlers
+    transaction_btn.click(
+        show_transaction_fraud,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    transaction_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
     
-    **📋 Supported CSV Formats:**
-    - **Transactions:** `customer_id, amount, merchant_category, timestamp`
-    - **KYC:** `customer_id, name, email, phone, dob, address`  
-    - **Sanctions:** `name, dob, country` (customers) | `name, list_type` (sanctions)
-    - **Credit:** `customer_id, credit_score, utilization_rate, debt_to_income, income, recent_defaults`
-    """)
+    kyc_btn.click(
+        show_kyc_analysis,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    kyc_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
+    
+    sanctions_btn.click(
+        show_sanctions_check,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    sanctions_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
+    
+    credit_btn.click(
+        show_credit_risk,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    credit_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
+    
+    ai_btn.click(
+        show_ai_consultant,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    ai_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
+    
+    # Back button handler
+    back_btn.click(
+        show_overview,
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    )
+    back_btn.click(lambda: gr.update(visible=False), outputs=[back_btn])
+    # Footer (visible on all pages)
+    with gr.Row():
+        gr.Markdown("""
+        ---
+        **⚠️ Disclaimer:** This tool is for demonstration purposes. Always validate results with domain experts and comply with relevant regulations.
+        """)
 
 if __name__ == "__main__":
     demo.launch(
