@@ -241,8 +241,7 @@ def _prepare_sanctions_list_df(sanctions_file):
         df["name"] = df["name"].astype(str).apply(_norm_name)
         return df, pd.DataFrame(), "Using uploaded sanctions list."
     except Exception as e:
-        warn = _issues_df([{"
-row": None, "field": "file", "issue": "read_error", "value": str(e)}])
+        warn = _issues_df([{"row": None, "field": "file", "issue": "read_error", "value": str(e)}])
         return None, warn, "Failed to read uploaded sanctions list. Using demo list."
 
 
