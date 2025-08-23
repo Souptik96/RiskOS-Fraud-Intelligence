@@ -21,9 +21,8 @@ except Exception:
 HF_TOKEN = "YOUR_HF_TOKEN"  # Replace with your actual token
 client = InferenceClient(token=HF_TOKEN)
 
-DEFAULT_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"  # Changed to Qwen as default
-QWEN_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
-MISTRAL_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.2"  # Keep Mistral as alternative
+DEFAULT_MODEL_ID = "google/gemma-3-270m"
+QWEN_MODEL_ID    = "Qwen/Qwen3-4B-Instruct-2507"
 
 # -------------------------
 # Utility Functions
