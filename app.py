@@ -15,6 +15,16 @@ try:
 except Exception:
     phonenumbers = None
 
+def _hf_sanity_check():
+    print("[HF] Token present:", bool(HF_TOKEN), "len:", len(HF_TOKEN) if HF_TOKEN else 0)
+    try:
+        out = client.text_generation(model="google/gemma-3-270m", inputs="ping", max_new_tokens=4)
+        print("[HF] text_generation ok:", out[:60].replace("\n"," "))
+    except Exception as e:
+        print("[HF] text_generation failed:", e)
+
+_hf_sanity_check()
+
 # -------------------------
 # HF Inference Client Setup
 # -------------------------
