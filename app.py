@@ -6,6 +6,14 @@ from datetime import datetime, timedelta
 from huggingface_hub import InferenceClient
 import io
 import base64
+import unicodedata
+import warnings
+
+# Optional: phone normalization (graceful fallback if missing)
+try:
+    import phonenumbers
+except Exception:
+    phonenumbers = None
 
 # -------------------------
 # HF Inference Client Setup
@@ -19,6 +27,7 @@ QWEN_MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
 # -------------------------
 # Utility Functions
 # -------------------------
+
 def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
     """Generate AI-powered analysis summary using HuggingFace models"""
     try:
@@ -40,280 +49,484 @@ def create_download_link(df, filename):
     return f'<a href="data:file/csv;base64,{b64}" download="{filename}">📥 Download {filename}</a>'
 
 # -------------------------
-# 1. Transaction Fraud (Enhanced from original)
+# Data Validation & Normalization Helpers (Point 1)
 # -------------------------
+
+def _standardize_columns(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df.columns = [re.sub(r"\s+", "_", str(c).strip().lower()) for c in df.columns]
+    return df
+
+
+def _norm_str(s: str) -> str:
+    if pd.isna(s):
+        return ""
+    s = unicodedata.normalize("NFKC", str(s))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _norm_name(name: str) -> str:
+    n = _norm_str(name)
+    parts = [p if len(p) <= 3 and p.isupper() else p.title() for p in n.split(" ")]
+    return " ".join(parts)
+
+
+def _norm_email(email: str):
+    e = _norm_str(email).lower()
+    if not e:
+        return "", "missing_email"
+    if not re.match(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$", e):
+        return e, "invalid_email"
+    return e, None
+
+
+def _norm_phone(phone: str, default_region: str = "IN"):
+    raw = _norm_str(phone)
+    if not raw:
+        return "", "missing_phone"
+    if phonenumbers:
+        try:
+            num = phonenumbers.parse(raw, default_region)
+            if not (phonenumbers.is_possible_number(num) and phonenumbers.is_valid_number(num)):
+                return raw, "invalid_phone"
+            return phonenumbers.format_number(num, phonenumbers.PhoneNumberFormat.E164), None
+        except Exception:
+            return raw, "invalid_phone"
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) < 8:
+        return raw, "invalid_phone"
+    return "+" + digits, None
+
+
+def _to_datetime(series, errors="coerce"):
+    return pd.to_datetime(series, errors=errors, utc=False, infer_datetime_format=True)
+
+
+def _to_numeric(series):
+    return pd.to_numeric(series, errors="coerce")
+
+
+def _new_issues_list():
+    return []
+
+
+def _add_issue(issues, row_idx, field, issue, value):
+    issues.append({
+        "row": int(row_idx) if pd.notna(row_idx) else None,
+        "field": field,
+        "issue": issue,
+        "value": None if pd.isna(value) else str(value)
+    })
+
+
+def _issues_df(issues):
+    return pd.DataFrame(issues, columns=["row", "field", "issue", "value"]) if issues else pd.DataFrame(columns=["row", "field", "issue", "value"])
+
+
+# ---------- Per-module preparation ----------
+
+def _prepare_transactions_df(df_raw: pd.DataFrame):
+    issues = _new_issues_list()
+    df = _standardize_columns(df_raw)
+
+    required = {"customer_id", "amount", "timestamp"}
+    missing = required - set(df.columns)
+    if missing:
+        return None, _issues_df([{"
+row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+
+    df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
+    df["amount"] = _to_numeric(df["amount"])
+    df["timestamp"] = _to_datetime(df["timestamp"])
+
+    for c in ["merchant_category", "merchant", "country", "device_id", "ip_address"]:
+        if c in df.columns:
+            df[c] = df[c].astype(str).apply(_norm_str)
+
+    for idx, v in df["amount"].items():
+        if pd.isna(v):
+            _add_issue(issues, idx, "amount", "non_numeric_amount", df_raw.loc[idx, "amount"])
+
+    for idx, v in df["timestamp"].items():
+        if pd.isna(v):
+            _add_issue(issues, idx, "timestamp", "unparseable_timestamp", df_raw.loc[idx, "timestamp"])
+
+    clean = df.dropna(subset=["customer_id", "amount", "timestamp"]).copy()
+    kept = len(clean); total = len(df_raw)
+    quality = f"Validated {total} rows → kept {kept}, dropped {total - kept} due to invalid amount/timestamp/customer_id."
+    return clean, _issues_df(issues), quality
+
+
+def _prepare_kyc_df(df_raw: pd.DataFrame):
+    issues = _new_issues_list()
+    df = _standardize_columns(df_raw)
+
+    required = {"customer_id", "name", "email", "dob"}
+    missing = required - set(df.columns)
+    if missing:
+        return None, _issues_df([{"
+row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+
+    df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
+    df["name"] = df["name"].astype(str).apply(_norm_name)
+
+    emails = []
+    for idx, e in df["email"].items():
+        ne, err = _norm_email(e)
+        emails.append(ne)
+        if err:
+            _add_issue(issues, idx, "email", err, e)
+    df["email"] = emails
+
+    if "phone" in df.columns:
+        phones = []
+        for idx, p in df["phone"].items():
+            np_, err = _norm_phone(p, default_region="IN")
+            phones.append(np_)
+            if err:
+                _add_issue(issues, idx, "phone", err, p)
+        df["phone"] = phones
+
+    df["dob_parsed"] = _to_datetime(df["dob"])
+    now = pd.Timestamp.now(tz=None)
+    too_old_cutoff = now - pd.DateOffset(years=120)
+    for idx, d in df["dob_parsed"].items():
+        if pd.isna(d):
+            _add_issue(issues, idx, "dob", "unparseable_dob", df_raw.loc[idx, "dob"])
+        elif d > now:
+            _add_issue(issues, idx, "dob", "future_dob", df_raw.loc[idx, "dob"])
+        elif d < too_old_cutoff:
+            _add_issue(issues, idx, "dob", "age_over_120", df_raw.loc[idx, "dob"])
+
+    clean = df.dropna(subset=["customer_id", "name", "email", "dob_parsed"]).copy()
+    kept = len(clean); total = len(df_raw)
+    quality = f"KYC validated {total} rows → kept {kept}, dropped {total - kept} due to email/phone/DOB issues."
+    return clean, _issues_df(issues), quality
+
+
+def _prepare_sanctions_customer_df(df_raw: pd.DataFrame):
+    issues = _new_issues_list()
+    df = _standardize_columns(df_raw)
+
+    required = {"customer_id", "name"}
+    missing = required - set(df.columns)
+    if missing:
+        return None, _issues_df([{"
+row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+
+    df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
+    df["name"] = df["name"].astype(str).apply(_norm_name)
+
+    if "dob" in df.columns:
+        df["dob_parsed"] = _to_datetime(df["dob"])
+        for idx, d in df["dob_parsed"].items():
+            if pd.isna(d):
+                _add_issue(issues, idx, "dob", "unparseable_dob", df_raw.loc[idx, "dob"])
+
+    if "country" in df.columns:
+        df["country"] = df["country"].astype(str).apply(_norm_str)
+
+    clean = df.dropna(subset=["customer_id", "name"]).copy()
+    quality = f"Sanctions input validated {len(df_raw)} rows → kept {len(clean)}, dropped {len(df_raw)-len(clean)}."
+    return clean, _issues_df(issues), quality
+
+
+def _prepare_sanctions_list_df(sanctions_file):
+    if sanctions_file is None:
+        return None, pd.DataFrame(), "Using built-in demo sanctions list."
+    try:
+        raw = pd.read_csv(sanctions_file.name)
+        df = _standardize_columns(raw)
+        if "name" not in df.columns:
+            msg_df = _issues_df([{"
+row": None, "field": "name", "issue": "missing_required_columns", "value": ""}])
+            return None, msg_df, "Uploaded sanctions list missing required 'name' column. Using demo list."
+        df["name"] = df["name"].astype(str).apply(_norm_name)
+        return df, pd.DataFrame(), "Using uploaded sanctions list."
+    except Exception as e:
+        warn = _issues_df([{"
+row": None, "field": "file", "issue": "read_error", "value": str(e)}])
+        return None, warn, "Failed to read uploaded sanctions list. Using demo list."
+
+
+def _prepare_credit_df(df_raw: pd.DataFrame):
+    issues = _new_issues_list()
+    df = _standardize_columns(df_raw)
+
+    required = {"customer_id"}
+    missing = required - set(df.columns)
+    if missing:
+        return None, _issues_df([{"
+row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+
+    df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
+
+    numeric_cols = ["credit_score", "utilization_rate", "debt_to_income", "income", "recent_defaults"]
+    for c in numeric_cols:
+        if c in df.columns:
+            df[c] = _to_numeric(df[c])
+
+    if "credit_score" in df.columns:
+        for idx, v in df["credit_score"].items():
+            if pd.isna(v):
+                _add_issue(issues, idx, "credit_score", "non_numeric", df_raw.loc[idx, "credit_score"])
+            elif not (250 <= v <= 950):
+                _add_issue(issues, idx, "credit_score", "out_of_range_250_950", v)
+
+    if "utilization_rate" in df.columns:
+        for idx, v in df["utilization_rate"].items():
+            if pd.isna(v):
+                _add_issue(issues, idx, "utilization_rate", "non_numeric", df_raw.loc[idx, "utilization_rate"])
+            elif not (0 <= v <= 1.5):
+                _add_issue(issues, idx, "utilization_rate", "out_of_range_0_1.5", v)
+
+    if "debt_to_income" in df.columns:
+        for idx, v in df["debt_to_income"].items():
+            if pd.isna(v):
+                _add_issue(issues, idx, "debt_to_income", "non_numeric", df_raw.loc[idx, "debt_to_income"])
+            elif not (0 <= v <= 2):
+                _add_issue(issues, idx, "debt_to_income", "out_of_range_0_2", v)
+
+    if "income" in df.columns:
+        for idx, v in df["income"].items():
+            if pd.isna(v):
+                _add_issue(issues, idx, "income", "non_numeric", df_raw.loc[idx, "income"])
+            elif v < 0:
+                _add_issue(issues, idx, "income", "negative_income", v)
+
+    if "recent_defaults" in df.columns:
+        for idx, v in df["recent_defaults"].items():
+            if pd.isna(v):
+                _add_issue(issues, idx, "recent_defaults", "non_numeric", df_raw.loc[idx, "recent_defaults"])
+            elif v < 0:
+                _add_issue(issues, idx, "recent_defaults", "negative_count", v)
+
+    clean = df.dropna(subset=["customer_id"]).copy()
+    kept = len(clean); total = len(df_raw)
+    quality = f"Credit input validated {total} rows → kept {kept}, dropped {total - kept} (non-critical fields coerced with issues recorded)."
+    return clean, _issues_df(issues), quality
+
+
+# -------------------------
+# 1. Transaction Fraud (Enhanced + Validation)
+# -------------------------
+
 def process_transaction_file(file):
     """Process transaction data for fraud detection"""
     try:
-        df = pd.read_csv(file.name)
-        
-        # Enhanced fraud detection rules
+        df_raw = pd.read_csv(file.name)
+        df, dq_issues, quality = _prepare_transactions_df(df_raw)
+        if df is None:
+            return pd.DataFrame(), quality, "", dq_issues
+
+        # Enhanced fraud detection rules (on clean df)
+        high_risk_mc = (df["merchant_category"] == "HIGH_RISK") if "merchant_category" in df.columns else False
         suspicious_conditions = (
-            (df['amount'] > 10000) |  # Large transactions
-            (df['amount'] < 0) |      # Negative amounts
-            (df.get('merchant_category', '') == 'HIGH_RISK') |  # High-risk merchants
-            (df.groupby('customer_id')['amount'].transform('sum') > 50000)  # Daily limits
+            (df['amount'] > 10000) |
+            (df['amount'] < 0) |
+            (high_risk_mc) |
+            (df.groupby('customer_id')['amount'].transform('sum') > 50000)
         )
-        
+
         suspicious = df[suspicious_conditions].copy()
-        suspicious['risk_reason'] = suspicious.apply(lambda x: 
-            'Large Amount' if x['amount'] > 10000 else
-            'Negative Amount' if x['amount'] < 0 else
-            'High Risk Merchant' if x.get('merchant_category') == 'HIGH_RISK' else
-            'Daily Limit Exceeded', axis=1)
-        
-        # AI Analysis
+        def _reason(x):
+            if x['amount'] > 10000: return 'Large Amount'
+            if x['amount'] < 0: return 'Negative Amount'
+            if ('merchant_category' in df.columns and x.get('merchant_category') == 'HIGH_RISK'): return 'High Risk Merchant'
+            return 'Daily Limit Exceeded'
+        if not suspicious.empty:
+            suspicious['risk_reason'] = suspicious.apply(_reason, axis=1)
+
         prompt = f"""You are a financial fraud analyst. Analyze these suspicious transactions:
-
-Transaction Data Sample:
+Sample:
 {df.head(10).to_string()}
-
-Suspicious Transactions Found: {len(suspicious)}
-Key Patterns: Large amounts, negative values, high-risk merchants
-
-Provide a detailed risk assessment and recommended actions."""
-
+Suspicious Found: {len(suspicious)}
+Data Quality: {quality}
+Provide a risk assessment and recommended actions."""
         summary = generate_summary(prompt)
-        
-        return suspicious, summary, f"Found {len(suspicious)} suspicious transactions out of {len(df)} total"
-        
+
+        stats = f"{quality}\nFound {len(suspicious)} suspicious transactions out of {len(df)} usable rows."
+        return suspicious, summary, stats, dq_issues
+
     except Exception as e:
-        return pd.DataFrame(), f"Error processing file: {str(e)}", ""
+        return pd.DataFrame(), f"Error processing file: {str(e)}", "", pd.DataFrame()
+
 
 # -------------------------
-# 2. KYC Fraud Analysis
+# 2. KYC Fraud Analysis (Enhanced + Validation)
 # -------------------------
+
 def process_kyc_file(file):
     """Process KYC data for identity fraud detection"""
     try:
-        df = pd.read_csv(file.name)
+        df_raw = pd.read_csv(file.name)
+        df, dq_issues, quality = _prepare_kyc_df(df_raw)
+        if df is None:
+            return pd.DataFrame(), quality, "", dq_issues
+
         flagged_records = []
-        
-        # Check for duplicate emails
-        duplicate_emails = df[df.duplicated('email', keep=False)]
-        if not duplicate_emails.empty:
-            duplicate_emails = duplicate_emails.copy()
-            duplicate_emails['flag_reason'] = 'Duplicate Email'
-            flagged_records.append(duplicate_emails)
-        
-        # Check for duplicate phone numbers
+
+        dup_email = df[df.duplicated('email', keep=False)]
+        if not dup_email.empty:
+            dup_email = dup_email.copy(); dup_email['flag_reason'] = 'Duplicate Email'
+            flagged_records.append(dup_email)
+
         if 'phone' in df.columns:
-            duplicate_phones = df[df.duplicated('phone', keep=False)]
-            if not duplicate_phones.empty:
-                duplicate_phones = duplicate_phones.copy()
-                duplicate_phones['flag_reason'] = 'Duplicate Phone'
-                flagged_records.append(duplicate_phones)
-        
-        # Check for invalid DOB patterns
-        if 'dob' in df.columns:
-            # Flag future dates or unrealistic ages
-            try:
-                df['dob_parsed'] = pd.to_datetime(df['dob'], errors='coerce')
-                invalid_dob = df[
-                    (df['dob_parsed'].isna()) |  # Invalid date format
-                    (df['dob_parsed'] > datetime.now()) |  # Future dates
-                    (df['dob_parsed'] < datetime.now() - timedelta(days=365*120))  # Age > 120
-                ].copy()
-                if not invalid_dob.empty:
-                    invalid_dob['flag_reason'] = 'Invalid DOB'
-                    flagged_records.append(invalid_dob)
-            except:
-                pass
-        
-        # Check for suspicious name patterns
+            dup_phone = df[df.duplicated('phone', keep=False)]
+            if not dup_phone.empty:
+                dup_phone = dup_phone.copy(); dup_phone['flag_reason'] = 'Duplicate Phone'
+                flagged_records.append(dup_phone)
+
         if 'name' in df.columns:
             suspicious_names = df[
-                df['name'].str.contains(r'^[A-Z]+$', na=False) |  # All caps
-                df['name'].str.contains(r'\d', na=False) |  # Contains numbers
-                (df['name'].str.len() < 3)  # Too short
+                df['name'].str.contains(r'^[A-Z]+$', na=False) |
+                df['name'].str.contains(r'\d', na=False) |
+                (df['name'].str.len() < 3)
             ].copy()
             if not suspicious_names.empty:
                 suspicious_names['flag_reason'] = 'Suspicious Name Pattern'
                 flagged_records.append(suspicious_names)
-        
-        # Combine all flagged records
-        if flagged_records:
-            flagged_df = pd.concat(flagged_records, ignore_index=True)
-            flagged_df = flagged_df.drop_duplicates()
-        else:
-            flagged_df = pd.DataFrame()
-        
-        # AI Analysis
-        prompt = f"""You are a KYC fraud analyst. Review these customer identity records for potential fraud:
 
-Total Records: {len(df)}
-Flagged Records: {len(flagged_df)}
+        flagged_df = pd.concat(flagged_records, ignore_index=True).drop_duplicates() if flagged_records else pd.DataFrame()
 
-Sample Data:
-{df.head(10).to_string()}
-
-Flagged Issues:
-{flagged_df[['flag_reason']].value_counts().to_string() if not flagged_df.empty else 'No issues found'}
-
-Identify patterns of synthetic identities, duplicate accounts, or data quality issues. Recommend verification steps."""
-
+        prompt = f"""You are a KYC fraud analyst. Review identity records for potential fraud.
+Total: {len(df)}
+Flagged: {len(flagged_df)}
+Data Quality: {quality}
+Flag reasons distribution:
+{flagged_df['flag_reason'].value_counts().to_string() if not flagged_df.empty else 'None'}
+Recommend verification steps."""
         summary = generate_summary(prompt)
-        
-        return flagged_df, summary, f"Flagged {len(flagged_df)} suspicious KYC records out of {len(df)} total"
-        
+
+        stats = f"{quality}\nFlagged {len(flagged_df)} suspicious KYC records out of {len(df)} usable rows."
+        return flagged_df, summary, stats, dq_issues
+
     except Exception as e:
-        return pd.DataFrame(), f"Error processing KYC file: {str(e)}", ""
+        return pd.DataFrame(), f"Error processing KYC file: {str(e)}", "", pd.DataFrame()
+
 
 # -------------------------
-# 3. Sanctions Check
+# 3. Sanctions Check (Enhanced + Validation)
 # -------------------------
+
 def process_sanctions_file(file, sanctions_file=None):
     """Process customer data against sanctions/PEP lists"""
     try:
-        df = pd.read_csv(file.name)
-        
-        # Default sanctions list (you can replace with actual data)
-        default_sanctions = [
-            "John Doe", "Jane Smith", "Muhammad Ali", "Vladimir Putin", 
-            "Kim Jong Un", "Alexander Petrov", "Maria Gonzalez"
-        ]
-        
-        if sanctions_file:
-            try:
-                sanctions_df = pd.read_csv(sanctions_file.name)
-                sanctions_list = sanctions_df['name'].str.lower().tolist()
-            except:
-                sanctions_list = [name.lower() for name in default_sanctions]
-        else:
-            sanctions_list = [name.lower() for name in default_sanctions]
-        
-        # Exact match check
-        exact_matches = df[df['name'].str.lower().isin(sanctions_list)].copy()
-        
-        # Fuzzy match check (simple implementation)
-        fuzzy_matches = []
-        for idx, row in df.iterrows():
-            customer_name = str(row['name']).lower()
-            for sanction_name in sanctions_list:
-                # Simple similarity check (can be enhanced with fuzzy matching libraries)
-                if len(set(customer_name.split()) & set(sanction_name.split())) >= 2:
-                    fuzzy_matches.append(idx)
-                    break
-        
-        fuzzy_df = df.loc[fuzzy_matches].copy() if fuzzy_matches else pd.DataFrame()
-        
-        # Combine results
-        flagged_customers = pd.concat([exact_matches, fuzzy_df]).drop_duplicates()
-        
-        if not flagged_customers.empty:
-            flagged_customers['match_type'] = 'Exact Match'
-            flagged_customers.loc[fuzzy_df.index, 'match_type'] = 'Fuzzy Match'
-        
-        # AI Analysis
-        prompt = f"""You are a compliance officer conducting sanctions screening. Review these results:
+        customer_raw = pd.read_csv(file.name)
+        customers, cust_issues, cust_quality = _prepare_sanctions_customer_df(customer_raw)
 
-Total Customers Screened: {len(df)}
-Potential Matches Found: {len(flagged_customers)}
+        sanc_df, sanc_issues, sanc_quality = _prepare_sanctions_list_df(sanctions_file)
+        if sanc_df is None:
+            default_sanctions = [
+                "John Doe", "Jane Smith", "Muhammad Ali", "Vladimir Putin",
+                "Kim Jong Un", "Alexander Petrov", "Maria Gonzalez"
+            ]
+            sanc_df = pd.DataFrame({"name": [_norm_name(x) for x in default_sanctions]})
 
-Customer Sample:
-{df.head(5).to_string()}
+        dq_issues = pd.concat([cust_issues, sanc_issues], ignore_index=True) if not cust_issues.empty or not sanc_issues.empty else pd.DataFrame()
 
-Flagged Customers:
-{flagged_customers.to_string() if not flagged_customers.empty else 'No matches found'}
+        if customers is None:
+            msg = f"{cust_quality} | {sanc_quality}"
+            return pd.DataFrame(), msg, "", dq_issues
 
-Assess the risk level and recommend enhanced due diligence procedures for flagged customers."""
+        # Exact matches
+        exact = customers[customers["name"].isin(set(sanc_df["name"]))].copy()
+        if not exact.empty:
+            exact["match_type"] = "Exact Match"
 
+        # Simple fuzzy: shared >=2 tokens
+        sanc_tokens = [set(n.lower().split()) for n in sanc_df["name"]]
+        fuzzy_idx = []
+        for idx, row in customers.iterrows():
+            tokens = set(str(row["name"]).lower().split())
+            for st in sanc_tokens:
+                if len(tokens & st) >= 2:
+                    fuzzy_idx.append(idx); break
+        fuzzy = customers.loc[sorted(set(fuzzy_idx))].copy() if fuzzy_idx else pd.DataFrame()
+        if not fuzzy.empty:
+            fuzzy["match_type"] = "Fuzzy Match"
+
+        flagged = pd.concat([exact, fuzzy]).drop_duplicates()
+
+        prompt = f"""You are a compliance officer conducting sanctions screening.
+Customers screened: {len(customers)}
+Potential matches: {len(flagged)}
+Customer sample:
+{customers.head(5).to_string()}
+Data Quality: {cust_quality} | {sanc_quality}
+Assess risk and recommend EDD steps for any matches."""
         summary = generate_summary(prompt)
-        
-        return flagged_customers, summary, f"Found {len(flagged_customers)} potential sanctions matches out of {len(df)} customers screened"
-        
+
+        stats = f"{cust_quality} | {sanc_quality}\nFound {len(flagged)} potential matches out of {len(customers)} customers."
+        return flagged, summary, stats, dq_issues
+
     except Exception as e:
-        return pd.DataFrame(), f"Error processing sanctions check: {str(e)}", ""
+        return pd.DataFrame(), f"Error processing sanctions check: {str(e)}", "", pd.DataFrame()
+
 
 # -------------------------
-# 4. Credit Risk Analysis
+# 4. Credit Risk Analysis (Enhanced + Validation)
 # -------------------------
+
 def process_credit_file(file):
     """Process credit data for risk assessment"""
     try:
-        df = pd.read_csv(file.name)
-        
-        # Credit risk scoring rules
-        high_risk_conditions = []
-        risk_reasons = []
-        
-        # Rule 1: Low credit score
+        df_raw = pd.read_csv(file.name)
+        df, dq_issues, quality = _prepare_credit_df(df_raw)
+        if df is None:
+            return pd.DataFrame(), quality, "", dq_issues
+
+        masks = []
         if 'credit_score' in df.columns:
-            low_score = df['credit_score'] < 600
-            high_risk_conditions.append(low_score)
-            risk_reasons.append('Low Credit Score')
-        
-        # Rule 2: High utilization rate
+            masks.append(df['credit_score'] < 600)
         if 'utilization_rate' in df.columns:
-            high_util = df['utilization_rate'] > 0.8
-            high_risk_conditions.append(high_util)
-            risk_reasons.append('High Utilization')
-        
-        # Rule 3: High debt-to-income ratio
+            masks.append(df['utilization_rate'] > 0.8)
         if 'debt_to_income' in df.columns:
-            high_dti = df['debt_to_income'] > 0.4
-            high_risk_conditions.append(high_dti)
-            risk_reasons.append('High Debt-to-Income')
-        
-        # Rule 4: Recent defaults
+            masks.append(df['debt_to_income'] > 0.4)
         if 'recent_defaults' in df.columns:
-            has_defaults = df['recent_defaults'] > 0
-            high_risk_conditions.append(has_defaults)
-            risk_reasons.append('Recent Defaults')
-        
-        # Rule 5: Low income
+            masks.append(df['recent_defaults'] > 0)
         if 'income' in df.columns:
-            low_income = df['income'] < 30000
-            high_risk_conditions.append(low_income)
-            risk_reasons.append('Low Income')
-        
-        # Combine risk conditions
-        if high_risk_conditions:
-            risk_mask = pd.concat(high_risk_conditions, axis=1).any(axis=1)
+            masks.append(df['income'] < 30000)
+
+        if masks:
+            risk_mask = pd.concat(masks, axis=1).any(axis=1)
             risky_customers = df[risk_mask].copy()
-            
-            # Add risk scoring
             risky_customers['risk_score'] = 0
-            for i, condition in enumerate(high_risk_conditions):
-                risky_customers.loc[condition, 'risk_score'] += 1
-            
+            for m in masks:
+                risky_customers.loc[m, 'risk_score'] += 1
             risky_customers['risk_level'] = risky_customers['risk_score'].apply(
                 lambda x: 'High' if x >= 3 else 'Medium' if x >= 2 else 'Low'
             )
         else:
             risky_customers = pd.DataFrame()
-        
-        # AI Analysis
-        prompt = f"""You are a credit risk analyst. Assess these customer credit profiles:
 
+        prompt = f"""You are a credit risk analyst. Assess these customer credit profiles:
 Total Customers: {len(df)}
 High-Risk Customers: {len(risky_customers)}
-
-Sample Data:
-{df.head(10).to_string()}
-
 Risk Distribution:
 {risky_customers['risk_level'].value_counts().to_string() if not risky_customers.empty else 'No high-risk customers identified'}
-
+Data Quality: {quality}
 Provide risk assessment insights and recommend credit policies or monitoring actions."""
-
         summary = generate_summary(prompt)
-        
-        return risky_customers, summary, f"Identified {len(risky_customers)} high-risk customers out of {len(df)} total"
-        
+
+        stats = f"{quality}\nIdentified {len(risky_customers)} high-risk customers out of {len(df)} usable rows."
+        return risky_customers, summary, stats, dq_issues
+
     except Exception as e:
-        return pd.DataFrame(), f"Error processing credit risk file: {str(e)}", ""
+        return pd.DataFrame(), f"Error processing credit risk file: {str(e)}", "", pd.DataFrame()
+
 
 # -------------------------
 # 5. Chatbot (Enhanced)
 # -------------------------
+
 def chatbot_respond(message, history, model_choice):
     """Enhanced chatbot for fraud and risk analysis queries"""
-    # Build conversation context
     conversation = ""
     for msg, response in history:
         conversation += f"User: {msg}\nAssistant: {response}\n\n"
-    
+
     prompt = f"""You are an expert fraud analyst and risk management consultant. Help users with:
 - Transaction fraud detection
 - KYC/Identity verification
@@ -321,10 +534,8 @@ def chatbot_respond(message, history, model_choice):
 - Credit risk assessment
 - Regulatory compliance
 - Financial crime prevention
-
 Previous conversation:
 {conversation}
-
 User: {message}
 Assistant:"""
 
@@ -337,99 +548,106 @@ Assistant:"""
         history.append((message, error_response))
         return history, ""
 
+
 # -------------------------
 # Front Page Navigation Functions
 # -------------------------
+
 def show_overview():
-    return gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+    return gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False), gr.update(visible=False)
 
 def show_transaction_fraud():
-    return gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+    return gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False)
 
 def show_kyc_analysis():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False)
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False)
 
 def show_sanctions_check():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False)
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible(False)), gr.update(visible=False)
 
 def show_credit_risk():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False)
+    return gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False)
 
 def show_ai_consultant():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True)
+    return gr.update(visible=False), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible=True)
+
 
 # -------------------------
 # Gradio Interface
 # -------------------------
 with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") as demo:
-    
+
     # Overview/Front Page
     with gr.Column(visible=True) as overview_section:
-        gr.Markdown("""
+        gr.Markdown(
+            """
         # 🛡️ Fraud Detector Analyst
         ## Multi-Module Risk Intelligence Platform
-        
+
         Welcome to the comprehensive fraud detection and risk management platform powered by AI. 
         Choose a module below to get started with your risk analysis.
-        """)
-        
+        """
+        )
+
         with gr.Row():
             with gr.Column():
                 gr.Markdown("### 🔍 Detection Modules")
-                
+
                 transaction_btn = gr.Button(
                     "📊 Transaction Fraud Detection",
                     size="lg",
                     variant="primary"
                 )
                 gr.Markdown("*Detect suspicious transaction patterns and anomalies*")
-                
+
                 kyc_btn = gr.Button(
-                    "🆔 KYC Identity Fraud Analysis", 
+                    "🆔 KYC Identity Fraud Analysis",
                     size="lg",
                     variant="primary"
                 )
                 gr.Markdown("*Identify duplicate accounts and synthetic identities*")
-                
+
                 sanctions_btn = gr.Button(
                     "🌍 Sanctions & PEP Screening",
-                    size="lg", 
+                    size="lg",
                     variant="primary"
                 )
                 gr.Markdown("*Screen customers against global sanctions lists*")
-                
+
             with gr.Column():
                 gr.Markdown("### 🎯 Assessment Tools")
-                
+
                 credit_btn = gr.Button(
                     "💳 Credit Risk Assessment",
                     size="lg",
                     variant="primary"
                 )
                 gr.Markdown("*Evaluate credit risk and default probability*")
-                
+
                 ai_btn = gr.Button(
                     "💬 AI-Powered Risk Consultant",
                     size="lg",
                     variant="secondary"
                 )
                 gr.Markdown("*Get expert guidance on fraud and risk management*")
-        
-        gr.Markdown("""
+
+        gr.Markdown(
+            """
         ---
         ### 🚀 Quick Start Guide
         1. **Choose a module** from the buttons above based on your analysis needs
         2. **Upload your CSV data** following the format requirements  
         3. **Review AI-powered insights** and flagged records
         4. **Download results** for further investigation
-        
+
         ### 📋 Supported Data Formats
         - **Transactions**: `customer_id, amount, merchant_category, timestamp`
         - **KYC Records**: `customer_id, name, email, phone, dob, address`
         - **Customer Lists**: `customer_id, name, dob, country`
         - **Credit Profiles**: `customer_id, credit_score, utilization_rate, income`
-        """)
-    
+        """
+        )
+
     # Navigation Back Button (for all modules)
     back_btn = gr.Button("← Back to Main Menu", visible=False, variant="secondary")
 
@@ -439,111 +657,123 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
         gr.Markdown("### Upload transaction data to detect fraudulent patterns")
         with gr.Row():
             trans_file = gr.File(
-                label="Upload Transaction CSV", 
+                label="Upload Transaction CSV",
                 file_types=[".csv"],
                 type="filepath"
             )
-        
+
         with gr.Row():
             with gr.Column():
                 trans_summary = gr.Textbox(
-                    label="AI Analysis Summary", 
-                    lines=8, 
+                    label="AI Analysis Summary",
+                    lines=8,
                     interactive=False
                 )
             with gr.Column():
                 trans_stats = gr.Textbox(
-                    label="Detection Statistics", 
-                    lines=2, 
+                    label="Detection Statistics",
+                    lines=3,
                     interactive=False
                 )
-        
+
         trans_results = gr.Dataframe(
             label="Suspicious Transactions",
             interactive=False
         )
-        
-        trans_file.upload(
-            process_transaction_file, 
-            inputs=[trans_file], 
-            outputs=[trans_results, trans_summary, trans_stats]
+        trans_issues = gr.Dataframe(
+            label="Data Quality Issues",
+            interactive=False
         )
 
-    # KYC Fraud Module  
+        trans_file.upload(
+            process_transaction_file,
+            inputs=[trans_file],
+            outputs=[trans_results, trans_summary, trans_stats, trans_issues]
+        )
+
+    # KYC Fraud Module
     with gr.Column(visible=False) as kyc_section:
         gr.Markdown("## 🆔 KYC Identity Fraud Analysis")
         gr.Markdown("### Detect identity fraud and synthetic accounts in customer onboarding data")
         with gr.Row():
             kyc_file = gr.File(
-                label="Upload KYC Customer Data CSV", 
+                label="Upload KYC Customer Data CSV",
                 file_types=[".csv"],
                 type="filepath"
             )
-        
+
         with gr.Row():
             with gr.Column():
                 kyc_summary = gr.Textbox(
-                    label="KYC Fraud Analysis", 
-                    lines=8, 
+                    label="KYC Fraud Analysis",
+                    lines=8,
                     interactive=False
                 )
             with gr.Column():
                 kyc_stats = gr.Textbox(
-                    label="KYC Statistics", 
-                    lines=2, 
+                    label="KYC Statistics",
+                    lines=3,
                     interactive=False
                 )
-        
+
         kyc_results = gr.Dataframe(
             label="Flagged KYC Records",
             interactive=False
         )
-        
+        kyc_issues = gr.Dataframe(
+            label="Data Quality Issues",
+            interactive=False
+        )
+
         kyc_file.upload(
-            process_kyc_file, 
-            inputs=[kyc_file], 
-            outputs=[kyc_results, kyc_summary, kyc_stats]
+            process_kyc_file,
+            inputs=[kyc_file],
+            outputs=[kyc_results, kyc_summary, kyc_stats, kyc_issues]
         )
 
     # Sanctions Check Module
     with gr.Column(visible=False) as sanctions_section:
-        gr.Markdown("## 🌍 Sanctions & PEP Screening") 
+        gr.Markdown("## 🌍 Sanctions & PEP Screening")
         gr.Markdown("### Screen customers against sanctions lists and PEP databases")
         with gr.Row():
             sanctions_customer_file = gr.File(
-                label="Upload Customer List CSV", 
+                label="Upload Customer List CSV",
                 file_types=[".csv"],
                 type="filepath"
             )
             sanctions_list_file = gr.File(
-                label="Upload Sanctions List CSV (Optional)", 
+                label="Upload Sanctions List CSV (Optional)",
                 file_types=[".csv"],
                 type="filepath"
             )
-        
+
         with gr.Row():
             with gr.Column():
                 sanctions_summary = gr.Textbox(
-                    label="Sanctions Screening Results", 
-                    lines=8, 
+                    label="Sanctions Screening Results",
+                    lines=8,
                     interactive=False
                 )
             with gr.Column():
                 sanctions_stats = gr.Textbox(
-                    label="Screening Statistics", 
-                    lines=2, 
+                    label="Screening Statistics",
+                    lines=3,
                     interactive=False
                 )
-        
+
         sanctions_results = gr.Dataframe(
             label="Flagged Customers",
             interactive=False
         )
-        
+        sanctions_issues = gr.Dataframe(
+            label="Data Quality Issues",
+            interactive=False
+        )
+
         sanctions_customer_file.upload(
-            lambda f1, f2: process_sanctions_file(f1, f2), 
-            inputs=[sanctions_customer_file, sanctions_list_file], 
-            outputs=[sanctions_results, sanctions_summary, sanctions_stats]
+            lambda f1, f2: process_sanctions_file(f1, f2),
+            inputs=[sanctions_customer_file, sanctions_list_file],
+            outputs=[sanctions_results, sanctions_summary, sanctions_stats, sanctions_issues]
         )
 
     # Credit Risk Module
@@ -552,53 +782,57 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
         gr.Markdown("### Assess credit risk and default probability for loan applicants")
         with gr.Row():
             credit_file = gr.File(
-                label="Upload Credit Profile CSV", 
+                label="Upload Credit Profile CSV",
                 file_types=[".csv"],
                 type="filepath"
             )
-        
+
         with gr.Row():
             with gr.Column():
                 credit_summary = gr.Textbox(
-                    label="Credit Risk Analysis", 
-                    lines=8, 
+                    label="Credit Risk Analysis",
+                    lines=8,
                     interactive=False
                 )
             with gr.Column():
                 credit_stats = gr.Textbox(
-                    label="Risk Statistics", 
-                    lines=2, 
+                    label="Risk Statistics",
+                    lines=3,
                     interactive=False
                 )
-        
+
         credit_results = gr.Dataframe(
             label="High-Risk Customers",
             interactive=False
         )
-        
+        credit_issues = gr.Dataframe(
+            label="Data Quality Issues",
+            interactive=False
+        )
+
         credit_file.upload(
-            process_credit_file, 
-            inputs=[credit_file], 
-            outputs=[credit_results, credit_summary, credit_stats]
+            process_credit_file,
+            inputs=[credit_file],
+            outputs=[credit_results, credit_summary, credit_stats, credit_issues]
         )
 
     # AI Consultant Module
     with gr.Column(visible=False) as ai_section:
         gr.Markdown("## 💬 AI-Powered Risk Consultant")
         gr.Markdown("### Chat with our AI expert about fraud detection and risk management")
-        
+
         model_choice = gr.Dropdown(
             choices=[DEFAULT_MODEL_ID, QWEN_MODEL_ID],
             label="Choose AI Model",
             value=DEFAULT_MODEL_ID,
             info="Select the language model for analysis"
         )
-        
+
         chatbot = gr.Chatbot(
             label="Risk Management Consultant",
             height=500
         )
-        
+
         with gr.Row():
             msg = gr.Textbox(
                 label="Ask about fraud detection, risk assessment, compliance...",
@@ -606,16 +840,15 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
                 scale=4
             )
             submit_btn = gr.Button("Send", scale=1, variant="primary")
-        
-        # Handle both enter key and button click
+
         msg.submit(
-            chatbot_respond, 
-            inputs=[msg, chatbot, model_choice], 
+            chatbot_respond,
+            inputs=[msg, chatbot, model_choice],
             outputs=[chatbot, msg]
         )
         submit_btn.click(
-            chatbot_respond, 
-            inputs=[msg, chatbot, model_choice], 
+            chatbot_respond,
+            inputs=[msg, chatbot, model_choice],
             outputs=[chatbot, msg]
         )
 
@@ -625,43 +858,46 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     transaction_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
-    
+
     kyc_btn.click(
         show_kyc_analysis,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     kyc_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
-    
+
     sanctions_btn.click(
         show_sanctions_check,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     sanctions_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
-    
+
     credit_btn.click(
         show_credit_risk,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     credit_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
-    
+
     ai_btn.click(
         show_ai_consultant,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     ai_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
-    
+
     # Back button handler
     back_btn.click(
         show_overview,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
     )
     back_btn.click(lambda: gr.update(visible=False), outputs=[back_btn])
+
     # Footer (visible on all pages)
     with gr.Row():
-        gr.Markdown("""
+        gr.Markdown(
+            """
         ---
         **⚠️ Disclaimer:** This tool is for demonstration purposes. Always validate results with domain experts and comply with relevant regulations.
-        """)
+        """
+        )
 
 if __name__ == "__main__":
     demo.launch(
