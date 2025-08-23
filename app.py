@@ -33,7 +33,7 @@ def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
     try:
         response = client.text_generation(
             model=model_id,
-            inputs=prompt,
+            prompt=prompt,  # Changed from 'inputs' to 'prompt'
             max_new_tokens=500,
             temperature=0.7,
             do_sample=True
