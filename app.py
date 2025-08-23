@@ -133,8 +133,7 @@ def _prepare_transactions_df(df_raw: pd.DataFrame):
     required = {"customer_id", "amount", "timestamp"}
     missing = required - set(df.columns)
     if missing:
-        return None, _issues_df([{"
-row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+        return None, _issues_df([{"row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
 
     df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
     df["amount"] = _to_numeric(df["amount"])
@@ -165,8 +164,7 @@ def _prepare_kyc_df(df_raw: pd.DataFrame):
     required = {"customer_id", "name", "email", "dob"}
     missing = required - set(df.columns)
     if missing:
-        return None, _issues_df([{"
-row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+        return None, _issues_df([{"row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
 
     df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
     df["name"] = df["name"].astype(str).apply(_norm_name)
@@ -212,8 +210,7 @@ def _prepare_sanctions_customer_df(df_raw: pd.DataFrame):
     required = {"customer_id", "name"}
     missing = required - set(df.columns)
     if missing:
-        return None, _issues_df([{"
-row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+        return None, _issues_df([{"row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
 
     df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
     df["name"] = df["name"].astype(str).apply(_norm_name)
@@ -257,8 +254,7 @@ def _prepare_credit_df(df_raw: pd.DataFrame):
     required = {"customer_id"}
     missing = required - set(df.columns)
     if missing:
-        return None, _issues_df([{"
-row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
+        return None, _issues_df([{"row": None, "field": "/".join(sorted(missing)), "issue": "missing_required_columns", "value": ""}]), f"Missing required columns: {sorted(missing)}"
 
     df["customer_id"] = df["customer_id"].astype(str).apply(_norm_str)
 
