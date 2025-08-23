@@ -236,8 +236,7 @@ def _prepare_sanctions_list_df(sanctions_file):
         raw = pd.read_csv(sanctions_file.name)
         df = _standardize_columns(raw)
         if "name" not in df.columns:
-            msg_df = _issues_df([{"
-row": None, "field": "name", "issue": "missing_required_columns", "value": ""}])
+            msg_df = _issues_df([{"row": None, "field": "name", "issue": "missing_required_columns", "value": ""}])
             return None, msg_df, "Uploaded sanctions list missing required 'name' column. Using demo list."
         df["name"] = df["name"].astype(str).apply(_norm_name)
         return df, pd.DataFrame(), "Using uploaded sanctions list."
