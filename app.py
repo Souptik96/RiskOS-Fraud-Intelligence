@@ -544,26 +544,21 @@ Assistant:"""
 
 
 # -------------------------
-# Front Page Navigation Functions
+# Navigation Functions (Updated)
 # -------------------------
 
-def show_overview():
-    return gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False), gr.update(visible=False)
-
-def show_transaction_fraud():
-    return gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False)
-
-def show_kyc_analysis():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False)
-
-def show_sanctions_check():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible=False), gr.update(visible=True), gr.update(visible(False)), gr.update(visible=False)
-
-def show_credit_risk():
-    return gr.update(visible=False), gr.update(visible=False), gr.update(visible(False)), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False)
-
-def show_ai_consultant():
-    return gr.update(visible=False), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible(False)), gr.update(visible=True)
+def update_section(section):
+    visibility = {"overview": True, "transaction": False, "kyc": False, "sanctions": False, "credit": False, "ai": False}
+    visibility[section] = True
+    return (
+        gr.update(visible=visibility["overview"]),
+        gr.update(visible=visibility["transaction"]),
+        gr.update(visible=visibility["kyc"]),
+        gr.update(visible=visibility["sanctions"]),
+        gr.update(visible=visibility["credit"]),
+        gr.update(visible=visibility["ai"]),
+        gr.update(visible=section != "overview")
+    )
 
 
 # -------------------------
@@ -848,52 +843,40 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
 
     # Button Event Handlers
     transaction_btn.click(
-        fn=show_transaction_fraud,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=True),
-        outputs=[back_btn]
+        fn=lambda: update_section("transaction"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     kyc_btn.click(
-        fn=show_kyc_analysis,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=True),
-        outputs=[back_btn]
+        fn=lambda: update_section("kyc"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     sanctions_btn.click(
-        fn=show_sanctions_check,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=True),
-        outputs=[back_btn]
+        fn=lambda: update_section("sanctions"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     credit_btn.click(
-        fn=show_credit_risk,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=True),
-        outputs=[back_btn]
+        fn=lambda: update_section("credit"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     ai_btn.click(
-        fn=show_ai_consultant,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=True),
-        outputs=[back_btn]
+        fn=lambda: update_section("ai"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     # Back button handler
     back_btn.click(
-        fn=show_overview,
-        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
-    ).then(
-        fn=lambda: gr.update(visible=False),
-        outputs=[back_btn]
+        fn=lambda: update_section("overview"),
+        inputs=[],
+        outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
     # Footer (visible on all pages)
