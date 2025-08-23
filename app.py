@@ -548,8 +548,20 @@ Assistant:"""
 # -------------------------
 
 def update_section(section):
-    visibility = {"overview": True, "transaction": False, "kyc": False, "sanctions": False, "credit": False, "ai": False}
+    """Updated navigation function to properly show/hide sections"""
+    # Set all sections to hidden first
+    visibility = {
+        "overview": False, 
+        "transaction": False, 
+        "kyc": False, 
+        "sanctions": False, 
+        "credit": False, 
+        "ai": False
+    }
+    
+    # Show only the requested section
     visibility[section] = True
+    
     return (
         gr.update(visible=visibility["overview"]),
         gr.update(visible=visibility["transaction"]),
@@ -557,7 +569,7 @@ def update_section(section):
         gr.update(visible=visibility["sanctions"]),
         gr.update(visible=visibility["credit"]),
         gr.update(visible=visibility["ai"]),
-        gr.update(visible=section != "overview")
+        gr.update(visible=(section != "overview"))  # Show back button only when not on overview
     )
 
 
@@ -841,7 +853,7 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
             outputs=[chatbot, msg]
         )
 
-    # Button Event Handlers
+    # Button Event Handlers - Fixed to properly navigate between sections
     transaction_btn.click(
         fn=lambda: update_section("transaction"),
         inputs=[],
@@ -872,7 +884,7 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section, back_btn]
     )
 
-    # Back button handler
+    # Back button handler - Returns to overview page
     back_btn.click(
         fn=lambda: update_section("overview"),
         inputs=[],
