@@ -15,16 +15,15 @@ try:
 except Exception:
     phonenumbers = None
 
-# -------------------------
-# HF Inference Client Setup
-# -------------------------
-HF_TOKEN = "YOUR_HF_TOKEN"  # Replace with your actual token
-client = InferenceClient(token=HF_TOKEN)
+# Read from Space secret
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()   # if you named the secret differently, e.g. HF_SPACES, use os.getenv("HF_SPACES", "").strip()
+
+client = InferenceClient(token=HF_TOKEN if HF_TOKEN else None)
 
 def _hf_sanity_check():
     print("[HF] Token present:", bool(HF_TOKEN), "len:", len(HF_TOKEN) if HF_TOKEN else 0)
     try:
-        out = client.text_generation(model="google/gemma-3-270m", inputs="ping", max_new_tokens=4)
+        out = client.text_generation(model="google/gemma-3-270m", prompt="ping", max_new_tokens=4)  # <-- use prompt=
         print("[HF] text_generation ok:", out[:60].replace("\n"," "))
     except Exception as e:
         print("[HF] text_generation failed:", e)
