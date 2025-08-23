@@ -35,7 +35,7 @@ QWEN_MODEL_ID    = "Qwen/Qwen3-4B-Instruct-2507"
 
 # --------------------------
 # Utility Functions
-# -------------------------
+# --------------------------
 
 def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
     """Generate AI-powered analysis summary using HuggingFace models"""
