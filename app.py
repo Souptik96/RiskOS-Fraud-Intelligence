@@ -848,41 +848,53 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
 
     # Button Event Handlers
     transaction_btn.click(
-        show_transaction_fraud,
+        fn=show_transaction_fraud,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=True),
+        outputs=[back_btn]
     )
-    transaction_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
 
     kyc_btn.click(
-        show_kyc_analysis,
+        fn=show_kyc_analysis,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=True),
+        outputs=[back_btn]
     )
-    kyc_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
 
     sanctions_btn.click(
-        show_sanctions_check,
+        fn=show_sanctions_check,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=True),
+        outputs=[back_btn]
     )
-    sanctions_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
 
     credit_btn.click(
-        show_credit_risk,
+        fn=show_credit_risk,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=True),
+        outputs=[back_btn]
     )
-    credit_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
 
     ai_btn.click(
-        show_ai_consultant,
+        fn=show_ai_consultant,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=True),
+        outputs=[back_btn]
     )
-    ai_btn.click(lambda: gr.update(visible=True), outputs=[back_btn])
 
     # Back button handler
     back_btn.click(
-        show_overview,
+        fn=show_overview,
         outputs=[overview_section, transaction_section, kyc_section, sanctions_section, credit_section, ai_section]
+    ).then(
+        fn=lambda: gr.update(visible=False),
+        outputs=[back_btn]
     )
-    back_btn.click(lambda: gr.update(visible=False), outputs=[back_btn])
 
     # Footer (visible on all pages)
     with gr.Row():
