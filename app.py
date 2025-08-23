@@ -15,6 +15,12 @@ try:
 except Exception:
     phonenumbers = None
 
+# -------------------------
+# HF Inference Client Setup
+# -------------------------
+HF_TOKEN = "YOUR_HF_TOKEN"  # Replace with your actual token
+client = InferenceClient(token=HF_TOKEN)
+
 def _hf_sanity_check():
     print("[HF] Token present:", bool(HF_TOKEN), "len:", len(HF_TOKEN) if HF_TOKEN else 0)
     try:
@@ -25,16 +31,10 @@ def _hf_sanity_check():
 
 _hf_sanity_check()
 
-# -------------------------
-# HF Inference Client Setup
-# -------------------------
-HF_TOKEN = "YOUR_HF_TOKEN"  # Replace with your actual token
-client = InferenceClient(token=HF_TOKEN)
-
 DEFAULT_MODEL_ID = "google/gemma-3-270m"
 QWEN_MODEL_ID    = "Qwen/Qwen3-4B-Instruct-2507"
 
-# -------------------------
+# --------------------------
 # Utility Functions
 # -------------------------
 
