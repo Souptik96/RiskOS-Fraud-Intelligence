@@ -1,6 +1,7 @@
 import gradio as gr
 import pandas as pd
 import re
+import os
 import numpy as np
 from datetime import datetime, timedelta
 from huggingface_hub import InferenceClient
@@ -16,7 +17,7 @@ except Exception:
     phonenumbers = None
 
 # Read from Space secret
-HF_TOKEN = os.getenv("HF_TOKEN", "").strip()   # if you named the secret differently, e.g. HF_SPACES, use os.getenv("HF_SPACES", "").strip()
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
 
 client = InferenceClient(token=HF_TOKEN if HF_TOKEN else None)
 
@@ -41,11 +42,11 @@ def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
     """Generate AI-powered analysis summary using HuggingFace models"""
     try:
         response = client.text_generation(
-            model=model_id,
-            prompt=prompt,  # Changed from 'inputs' to 'prompt'
-            max_new_tokens=500,
-            temperature=0.7,
-            do_sample=True
+            model = model_id,
+            prompt = prompt,  # Changed from 'inputs' to 'prompt'
+            max_new_tokens = 500,
+            temperature = 0.7,
+            do_sample = True
         )
         return response
     except Exception as e:
