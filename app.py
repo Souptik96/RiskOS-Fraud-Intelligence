@@ -25,8 +25,8 @@ api = HfApi(token=HF_TOKEN if HF_TOKEN else None)
 client = InferenceClient(token=HF_TOKEN) if HF_TOKEN else InferenceClient()
 
 # Your target models
-DEFAULT_MODEL_ID = "HuggingFaceTB/SmolLM3-3B"
-SECONDARY_MODEL_ID = "HuggingFaceTB/SmolLM2-1.7B-Instruct"
+DEFAULT_MODEL_ID = "tiiuae/falcon-7b-instruct"
+SECONDARY_MODEL_ID = "HuggingFaceH4/zephyr-7b-beta"
 
 def hf_inference_supported(model_id: str, task: str = "text-generation") -> bool:
     """Check if model is supported on HF's Serverless Inference API"""
