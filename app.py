@@ -4,11 +4,12 @@ import re
 import os
 import numpy as np
 from datetime import datetime, timedelta
-from huggingface_hub import InferenceClient
+from huggingface_hub import InferenceClient, HfApi
 import io
 import base64
 import unicodedata
 import warnings
+from requests.exceptions import HTTPError
 
 # Optional: phone normalization (graceful fallback if missing) 
 try:
@@ -16,88 +17,182 @@ try:
 except Exception:
     phonenumbers = None
 
-# Read from Space secret
-HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+# Read from Space secret - check both common environment variables
+HF_TOKEN = (os.getenv("HF_TOKEN", "") or os.getenv("HF_SPACES", "")).strip()
 
-client = InferenceClient(token=HF_TOKEN if HF_TOKEN else None)
+# Initialize API clients
+api = HfApi(token=HF_TOKEN if HF_TOKEN else None)
+client = InferenceClient(token=HF_TOKEN) if HF_TOKEN else InferenceClient()
+
+# Your target models
+DEFAULT_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.3"
+LLAMA_MODEL_ID = "meta-llama/Meta-Llama-3-8B-Instruct"
+
+def hf_inference_supported(model_id: str, task: str = "text-generation") -> bool:
+    """Check if model is supported on HF's Serverless Inference API"""
+    try:
+        info = api.model_info(model_id, expand=["inferenceProviderMapping"])
+        mapping = getattr(info, "inference_provider_mapping", None) or getattr(info, "inferenceProviderMapping", None)
+        if not mapping:
+            return False
+        # mapping is a dict: { provider_name: { tasks: [...] , ... } }
+        return any(
+            prov.lower() in {"hf-inference", "hf_serverless", "hf-inference-api"} and
+            (task in (details.get("tasks") or []))
+            for prov, details in mapping.items()
+        )
+    except Exception as e:
+        print(f"[HF] Provider check failed for {model_id}: {e}")
+        return False
 
 def _hf_sanity_check():
+    """Enhanced sanity check with provider validation"""
     print("[HF] Token present:", bool(HF_TOKEN), "len:", len(HF_TOKEN) if HF_TOKEN else 0)
-    try:
-        out = client.text_generation(model="google/gemma-3-270m", prompt="ping", max_new_tokens=4)  # <-- use prompt=
-        print("[HF] text_generation ok:", out[:60].replace("\n"," "))
-    except Exception as e:
-        print("[HF] text_generation failed:", e)
+    
+    if not HF_TOKEN:
+        print("[HF] No token provided - API calls will fail")
+        return False
+    
+    # Test models and their provider support
+    test_models = [DEFAULT_MODEL_ID, LLAMA_MODEL_ID]
+    
+    for model in test_models:
+        supported = hf_inference_supported(model)
+        print(f"[HF] {model}: {'✓ Supported' if supported else '✗ Not available'} on HF Serverless")
+        
+        if supported:
+            try:
+                # Quick test call
+                response = client.text_generation(
+                    model=model,
+                    prompt="Hello",
+                    max_new_tokens=5
+                )
+                print(f"[HF] ✓ {model} API test successful")
+                return True
+            except HTTPError as e:
+                code = getattr(e.response, "status_code", None)
+                if code == 401:
+                    print(f"[HF] ✗ {model}: Invalid token")
+                elif code == 403:
+                    print(f"[HF] ✗ {model}: License not accepted")
+                else:
+                    print(f"[HF] ✗ {model}: HTTP {code}")
+            except Exception as e:
+                print(f"[HF] ✗ {model}: {e}")
+    
+    return False
 
+# Run sanity check
 _hf_sanity_check()
-
-DEFAULT_MODEL_ID = "google/gemma-3-270m"
-QWEN_MODEL_ID    = "Qwen/Qwen3-4B-Instruct-2507"
 
 # --------------------------
 # Utility Functions
 # --------------------------
 
-def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
-    """Generate AI-powered analysis summary using HuggingFace models"""
+def generate_summary(prompt: str, model_id: str = DEFAULT_MODEL_ID):
+    """Generate AI-powered analysis using HuggingFace models with proper error handling"""
+    
+    if not HF_TOKEN:
+        return "⚠️ HF token missing. Set HF_TOKEN in Space Secrets and restart the Space."
+    
+    # Check if model is available on HF Serverless
+    if not hf_inference_supported(model_id):
+        return (f"⚠️ Model not available on HF's Serverless Inference API: {model_id}\n\n"
+                f"This model either:\n"
+                f"• Requires a Dedicated Inference Endpoint\n"
+                f"• Is not supported for text-generation tasks\n"
+                f"• Has restricted access\n\n"
+                f"Check the HuggingFace Models Support Matrix for alternatives, "
+                f"or deploy a Dedicated Inference Endpoint.")
+    
     try:
-        # Fix 1: Use correct parameter name for chat models
-        if "gemma" in model_id.lower() or "qwen" in model_id.lower():
-            # For instruction/chat models, format as messages
-            messages = [{"role": "user", "content": prompt}]
-            response = client.chat_completion(
-                messages=messages,
-                model=model_id,
-                max_tokens=500,
-                temperature=0.7
-            )
-            return response.choices[0].message.content
+        # Use the correct parameter name: prompt (not inputs)
+        response = client.text_generation(
+            model=model_id,
+            prompt=prompt,
+            max_new_tokens=500,
+            temperature=0.7,
+            do_sample=True,
+        )
+        return response
+        
+    except HTTPError as e:
+        code = getattr(e.response, "status_code", None)
+        
+        if code == 401:
+            return "⚠️ HF token missing/invalid. Set HF_TOKEN in Space Secrets and restart the Space."
+        
+        elif code == 403:
+            return (f"⚠️ Access denied to {model_id}.\n\n"
+                   f"Required action:\n"
+                   f"• Visit: https://huggingface.co/{model_id}\n"
+                   f"• Accept the model's license with the same HF account as your token\n"
+                   f"• Or use a model with open access")
+        
+        elif code == 503:
+            return (f"⚠️ Model {model_id} is currently loading or unavailable.\n"
+                   f"This is common with CPU-only inference. Try again in a few minutes,\n"
+                   f"or consider GPU-accelerated inference for better reliability.")
+        
         else:
-            # For base text generation models
-            response = client.text_generation(
-                prompt=prompt,
-                model=model_id,
-                max_new_tokens=500,
-                temperature=0.7,
-                do_sample=True
-            )
-            return response
+            return f"⚠️ Inference error (HTTP {code}): {e}"
+    
     except Exception as e:
-        # Fallback: Try direct API call with proper headers
-        try:
-            import requests
-            
-            url = f"https://api-inference.huggingface.co/models/{model_id}"
-            headers = {
-                "Authorization": f"Bearer {HF_TOKEN}",
-                "Content-Type": "application/json"
-            }
-            payload = {
-                "inputs": prompt,
-                "parameters": {
-                    "max_new_tokens": 500,
-                    "temperature": 0.7,
-                    "do_sample": True
-                }
-            }
-            
-            response = requests.post(url, headers=headers, json=payload)
-            if response.status_code == 200:
-                result = response.json()
-                if isinstance(result, list) and len(result) > 0:
-                    return result[0].get("generated_text", "No response generated")
-                return str(result)
-            else:
-                return f"⚠️ API Error {response.status_code}: {response.text}"
-                
-        except Exception as fallback_error:
-            return f"⚠️ Error generating AI summary: {str(e)} | Fallback failed: {str(fallback_error)}"
+        return f"⚠️ Inference error: {e}"
 
 def create_download_link(df, filename):
     """Create downloadable CSV from DataFrame"""
     csv = df.to_csv(index=False)
     b64 = base64.b64encode(csv.encode()).decode()
     return f'<a href="data:file/csv;base64,{b64}" download="{filename}">📥 Download {filename}</a>'
+
+# Update the Gradio interface section for the AI chatbot:
+
+    # AI Consultant Module
+    with gr.Column(visible=False) as ai_section:
+        gr.Markdown("## AI-Powered Risk Consultant")
+        gr.Markdown("### Chat with our AI expert about fraud detection and risk management")
+
+        model_choice = gr.Dropdown(
+            choices=[DEFAULT_MODEL_ID, LLAMA_MODEL_ID],
+            label="Choose AI Model",
+            value=DEFAULT_MODEL_ID,
+            info="Select the language model for analysis"
+        )
+
+        # Add model status indicator
+        with gr.Row():
+            gr.Markdown("""
+            **Model Status**:
+            - ✅ = Available on HF Serverless
+            - ⚠️ = Requires license acceptance
+            - ❌ = Not supported
+            """)
+
+        chatbot = gr.Chatbot(
+            label="Risk Management Consultant",
+            height=500
+        )
+
+        with gr.Row():
+            msg = gr.Textbox(
+                label="Ask about fraud detection, risk assessment, compliance...",
+                placeholder="e.g., How can I improve my transaction fraud detection?",
+                scale=4
+            )
+            submit_btn = gr.Button("Send", scale=1, variant="primary")
+
+        msg.submit(
+            chatbot_respond,
+            inputs=[msg, chatbot, model_choice],
+            outputs=[chatbot, msg]
+        )
+        submit_btn.click(
+            chatbot_respond,
+            inputs=[msg, chatbot, model_choice],
+            outputs=[chatbot, msg]
+        )
 
 # -------------------------
 # Data Validation & Normalization Helpers (Point 1)
