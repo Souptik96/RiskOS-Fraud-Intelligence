@@ -25,8 +25,8 @@ api = HfApi(token=HF_TOKEN if HF_TOKEN else None)
 client = InferenceClient(token=HF_TOKEN) if HF_TOKEN else InferenceClient()
 
 # Your target models
-DEFAULT_MODEL_ID = "mistralai/Mistral-7B-Instruct-v0.3"
-LLAMA_MODEL_ID = "meta-llama/Meta-Llama-3-8B-Instruct"
+DEFAULT_MODEL_ID = "HuggingFaceTB/SmolLM3-3B"
+SECONDARY_MODEL_ID = "HuggingFaceTB/SmolLM2-1.7B-Instruct"
 
 def hf_inference_supported(model_id: str, task: str = "text-generation") -> bool:
     """Check if model is supported on HF's Serverless Inference API"""
@@ -54,7 +54,7 @@ def _hf_sanity_check():
         return False
     
     # Test models and their provider support
-    test_models = [DEFAULT_MODEL_ID, LLAMA_MODEL_ID]
+    test_models = [DEFAULT_MODEL_ID, SECONDARY_MODEL_ID]
     
     for model in test_models:
         supported = hf_inference_supported(model)
@@ -155,7 +155,7 @@ def create_download_link(df, filename):
         gr.Markdown("### Chat with our AI expert about fraud detection and risk management")
 
         model_choice = gr.Dropdown(
-            choices=[DEFAULT_MODEL_ID, LLAMA_MODEL_ID],
+            choices=[DEFAULT_MODEL_ID, SECONDARY_MODEL_ID],
             label="Choose AI Model",
             value=DEFAULT_MODEL_ID,
             info="Select the language model for analysis"
@@ -969,7 +969,7 @@ with gr.Blocks(theme=gr.themes.Soft(), title="🛡️ Fraud Detector Analyst") a
         gr.Markdown("### Chat with our AI expert about fraud detection and risk management")
 
         model_choice = gr.Dropdown(
-            choices=[DEFAULT_MODEL_ID, QWEN_MODEL_ID],
+            choices=[DEFAULT_MODEL_ID, SECONDARY_MODEL_ID],
             label="Choose AI Model",
             value=DEFAULT_MODEL_ID,
             info="Select the language model for analysis"
