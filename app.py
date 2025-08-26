@@ -41,16 +41,57 @@ QWEN_MODEL_ID    = "Qwen/Qwen3-4B-Instruct-2507"
 def generate_summary(prompt, model_id=DEFAULT_MODEL_ID):
     """Generate AI-powered analysis summary using HuggingFace models"""
     try:
-        response = client.text_generation(
-            model = model_id,
-            prompt = prompt,  # Changed from 'inputs' to 'prompt'
-            max_new_tokens = 500,
-            temperature = 0.7,
-            do_sample = True
-        )
-        return response
+        # Fix 1: Use correct parameter name for chat models
+        if "gemma" in model_id.lower() or "qwen" in model_id.lower():
+            # For instruction/chat models, format as messages
+            messages = [{"role": "user", "content": prompt}]
+            response = client.chat_completion(
+                messages=messages,
+                model=model_id,
+                max_tokens=500,
+                temperature=0.7
+            )
+            return response.choices[0].message.content
+        else:
+            # For base text generation models
+            response = client.text_generation(
+                prompt=prompt,
+                model=model_id,
+                max_new_tokens=500,
+                temperature=0.7,
+                do_sample=True
+            )
+            return response
     except Exception as e:
-        return f"⚠️ Error generating AI summary: {str(e)}"
+        # Fallback: Try direct API call with proper headers
+        try:
+            import requests
+            
+            url = f"https://api-inference.huggingface.co/models/{model_id}"
+            headers = {
+                "Authorization": f"Bearer {HF_TOKEN}",
+                "Content-Type": "application/json"
+            }
+            payload = {
+                "inputs": prompt,
+                "parameters": {
+                    "max_new_tokens": 500,
+                    "temperature": 0.7,
+                    "do_sample": True
+                }
+            }
+            
+            response = requests.post(url, headers=headers, json=payload)
+            if response.status_code == 200:
+                result = response.json()
+                if isinstance(result, list) and len(result) > 0:
+                    return result[0].get("generated_text", "No response generated")
+                return str(result)
+            else:
+                return f"⚠️ API Error {response.status_code}: {response.text}"
+                
+        except Exception as fallback_error:
+            return f"⚠️ Error generating AI summary: {str(e)} | Fallback failed: {str(fallback_error)}"
 
 def create_download_link(df, filename):
     """Create downloadable CSV from DataFrame"""
