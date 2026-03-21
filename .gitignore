@@ -1,9 +1,10 @@
 __pycache__/
 *.pyc
+.venv/
+.venv312/
 env/
 .env
-/data/*
+.pytest_cache/
 *.db
 *.sqlite
 *.pdf
-*.csv
