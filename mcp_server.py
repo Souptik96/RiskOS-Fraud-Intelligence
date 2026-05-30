@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from mcp.server.fastmcp import FastMCP
 from agents.investigative_agent.orchestrator import run_investigation
 
