@@ -1,5 +1,5 @@
 gradio==4.44.0
-fastapi==0.111.0
+fastapi>=0.112.0
 uvicorn==0.30.1
 pydantic==2.7.1
 xgboost==2.0.3
@@ -14,3 +14,5 @@ httpx==0.27.0
 pytest==8.2.0
 python-dotenv==1.0.1
 huggingface_hub==0.25.2
+mcp>=1.1.2
+sse-starlette>=2.0.0

@@ -8,6 +8,7 @@ from agents.kyc_identity.router import router as kyc_router
 from agents.risk_consultant.router import router as consultant_router
 from agents.sanctions_pep.router import router as sanctions_router
 from agents.transaction_fraud.router import router as fraud_router
+from mcp_server import mcp
 
 app = FastAPI(
     title="RiskOS Fraud Intelligence Suite",
@@ -33,3 +34,15 @@ app.include_router(consultant_router, prefix="/api/v1/consultant")
 @app.get("/health")
 def health() -> dict[str, object]:
     return {"status": "ok", "agents": ["fraud", "credit", "kyc", "sanctions", "consultant"]}
+
+
+mcp_app = mcp.sse_app(mount_path="/mcp")
+mcp_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/mcp", mcp_app)
