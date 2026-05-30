@@ -1,3 +1,15 @@
+---
+title: AML-intelligence-suite
+emoji: "🔍"
+colorFrom: red
+colorTo: yellow
+sdk: gradio
+sdk_version: "4.44.0"
+python_version: "3.12"
+app_file: app.py
+pinned: false
+---
+
 # 🔍 AML-intelligence-suite
 
 > Multi-agent AI system for real-time fraud detection, credit risk assessment,
