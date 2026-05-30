@@ -318,7 +318,19 @@ with gr.Blocks(
 # Mount & serve
 # ---------------------------------------------------------------------------
 
-app = gr.mount_gradio_app(fastapi_app, gradio_app, path="/")
+import uvicorn
+from fastapi import Request
+from starlette.responses import RedirectResponse
+
+# Since Gradio swallows root mounts when mounted at "/", 
+# we mount Gradio to "/ui" and redirect the root to "/ui".
+# This leaves the FastAPI router (and our /mcp sub-mount) perfectly intact!
+app = fastapi_app
+app = gr.mount_gradio_app(app, gradio_app, path="/ui")
+
+@app.get("/")
+def root_redirect(request: Request):
+    return RedirectResponse(url="/ui/")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=7860)

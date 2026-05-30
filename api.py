@@ -37,6 +37,7 @@ def health() -> dict[str, object]:
 
 
 mcp_app = mcp.sse_app(mount_path="/mcp")
+
 mcp_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
