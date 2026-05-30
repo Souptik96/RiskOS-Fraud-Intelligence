@@ -9,8 +9,12 @@ from agents.risk_consultant.router import router as consultant_router
 from agents.sanctions_pep.router import router as sanctions_router
 from agents.transaction_fraud.router import router as fraud_router
 
+app = FastAPI(
+    title="RiskOS Fraud Intelligence Suite",
+    version="1.0.0",
+    description="Multi-agent AI system for real-time fraud detection, credit risk assessment, KYC identity verification, and sanctions screening.",
+)
 
-app = FastAPI(title="Fraud Intelligence Suite API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -28,7 +32,4 @@ app.include_router(consultant_router, prefix="/api/v1/consultant")
 
 @app.get("/health")
 def health() -> dict[str, object]:
-    return {
-        "status": "ok",
-        "agents": ["fraud", "credit", "kyc", "sanctions", "consultant"],
-    }
+    return {"status": "ok", "agents": ["fraud", "credit", "kyc", "sanctions", "consultant"]}

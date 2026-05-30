@@ -1,362 +1,324 @@
 from __future__ import annotations
 
-import pandas as pd
+import json
+from typing import Any
+
 import gradio as gr
 import uvicorn
 
-from agents.credit_risk.model import predict as predict_credit
-from agents.kyc_identity.model import predict as predict_kyc
-from agents.risk_consultant.consultant import ask as ask_consultant
-from agents.sanctions_pep.matcher import screen as screen_sanctions
-from agents.transaction_fraud.model import predict as predict_fraud
+from agents.investigative_agent.orchestrator import run_investigation
 from api import app as fastapi_app
+from data.mock_alerts import list_alert_ids, get_alert_profile, ALERT_PROFILES
 
 
-FRAUD_SAFE_EXAMPLE = {
-    "transaction_id": "safe-001",
-    "amount": 84.25,
-    "hour_of_day": 14,
-    "is_international": False,
-    "merchant_category": "grocery",
-    "transaction_velocity_1h": 1,
-    "amount_vs_avg_ratio": 0.9,
-    "is_new_device": False,
-    "distance_from_home_km": 8.0,
-    "failed_attempts_before": 0,
-    "account_age_days": 720,
-}
-FRAUD_RISKY_EXAMPLE = {
-    "transaction_id": "fraud-001",
-    "amount": 9500.0,
-    "hour_of_day": 3,
-    "is_international": True,
-    "merchant_category": "electronics",
-    "transaction_velocity_1h": 8,
-    "amount_vs_avg_ratio": 4.5,
-    "is_new_device": True,
-    "distance_from_home_km": 650.0,
-    "failed_attempts_before": 2,
-    "account_age_days": 15,
-}
-LOW_RISK_CREDIT_EXAMPLE = {
-    "applicant_id": "credit-safe-001",
-    "credit_score": 768,
-    "debt_to_income_ratio": 0.19,
-    "employment_months": 72,
-    "num_open_accounts": 4,
-    "payment_history_missed": 0,
-    "loan_amount": 24000.0,
-    "revolving_utilization": 0.24,
-    "recent_hard_inquiries": 1,
-    "collateral_value": 38000.0,
-    "loan_purpose": "auto",
-}
-HIGH_RISK_CREDIT_EXAMPLE = {
-    "applicant_id": "credit-risk-001",
-    "credit_score": 402,
-    "debt_to_income_ratio": 0.88,
-    "employment_months": 4,
-    "num_open_accounts": 14,
-    "payment_history_missed": 5,
-    "loan_amount": 68000.0,
-    "revolving_utilization": 0.93,
-    "recent_hard_inquiries": 5,
-    "collateral_value": 6000.0,
-    "loan_purpose": "personal",
-}
-KYC_SAFE_EXAMPLE = {
-    "application_id": "kyc-safe-001",
-    "id_document_age_days": 420,
-    "address_match_score": 0.94,
-    "name_vs_id_match_score": 0.97,
-    "selfie_liveness_score": 0.96,
-    "num_accounts_same_address": 1,
-    "phone_age_days": 620,
-    "email_domain_risk": 3,
-    "ip_country_vs_id_country_match": True,
-    "velocity_applications_7d": 1,
-}
-KYC_RISKY_EXAMPLE = {
-    "application_id": "kyc-risk-001",
-    "id_document_age_days": 2,
-    "address_match_score": 0.12,
-    "name_vs_id_match_score": 0.18,
-    "selfie_liveness_score": 0.11,
-    "num_accounts_same_address": 6,
-    "phone_age_days": 3,
-    "email_domain_risk": 2,
-    "ip_country_vs_id_country_match": False,
-    "velocity_applications_7d": 9,
-}
+# ---------------------------------------------------------------------------
+# Gradio wrapper
+# ---------------------------------------------------------------------------
+
+ALERT_CHOICES = [ALERT_PROFILES[aid]["label"] for aid in list_alert_ids()]
 
 
-def _verdict_markup(verdict: str) -> str:
-    colors = {"FRAUD": "#b42318", "SAFE": "#067647", "REVIEW": "#b54708", "PASS": "#067647", "FLAG": "#b54708", "REJECT": "#b42318"}
-    color = colors.get(verdict, "#101828")
-    return f"<span style='font-weight:700;color:{color}'>{verdict}</span>"
+def _format_model_scores(model_scores: dict[str, Any]) -> str:
+    """Render aggregated model scores as readable Markdown."""
+    fraud = model_scores.get("fraud", {})
+    kyc = model_scores.get("kyc", {})
+    sanctions = model_scores.get("sanctions", {})
 
+    fraud_score = fraud.get("fraud_score", "N/A")
+    fraud_verdict = fraud.get("verdict", "N/A")
+    top_features = fraud.get("top_features", [])
 
-def _fraud_predict(*inputs: object) -> tuple[float, str, pd.DataFrame, bool, int]:
-    keys = [
-        "transaction_id",
-        "amount",
-        "hour_of_day",
-        "is_international",
-        "merchant_category",
-        "transaction_velocity_1h",
-        "amount_vs_avg_ratio",
-        "is_new_device",
-        "distance_from_home_km",
-        "failed_attempts_before",
-        "account_age_days",
+    kyc_score = kyc.get("anomaly_score", "N/A")
+    kyc_verdict = kyc.get("verdict", "N/A")
+    kyc_signals = kyc.get("flagged_signals", [])
+
+    sanctions_found = sanctions.get("match_found", False)
+    best_match = sanctions.get("best_match", {})
+    sanctions_risk = best_match.get("risk_level", "CLEAR")
+    matched_name = best_match.get("matched_name", "—")
+
+    lines = [
+        "### 📊 Transaction Fraud",
+        f"- **Score:** `{fraud_score}`",
+        f"- **Verdict:** **{fraud_verdict}**",
     ]
-    result = predict_fraud(dict(zip(keys, inputs, strict=True)))
-    return (
-        result["fraud_score"],
-        _verdict_markup(result["verdict"]),
-        pd.DataFrame(result["top_features"]),
-        result["drift_flag"],
-        result["latency_ms"],
-    )
+    if top_features:
+        lines.append("- **Top Features:**")
+        for feat in top_features[:5]:
+            lines.append(f"  - `{feat.get('feature', '?')}` → SHAP: `{feat.get('shap_value', 0):.4f}`")
+
+    lines.append("")
+    lines.append("### 🆔 KYC Identity")
+    lines.append(f"- **Anomaly Score:** `{kyc_score}`")
+    lines.append(f"- **Verdict:** **{kyc_verdict}**")
+    if kyc_signals:
+        lines.append(f"- **Flagged Signals:** {', '.join(kyc_signals)}")
+
+    lines.append("")
+    lines.append("### 🌍 Sanctions & PEP")
+    lines.append(f"- **Match Found:** `{sanctions_found}`")
+    lines.append(f"- **Risk Level:** **{sanctions_risk}**")
+    if sanctions_found:
+        lines.append(f"- **Matched Entity:** {matched_name}")
+
+    return "\n".join(lines)
 
 
-def _credit_predict(*inputs: object) -> tuple[float, str, str, str]:
-    keys = [
-        "applicant_id",
-        "credit_score",
-        "debt_to_income_ratio",
-        "employment_months",
-        "num_open_accounts",
-        "payment_history_missed",
-        "loan_amount",
-        "revolving_utilization",
-        "recent_hard_inquiries",
-        "collateral_value",
-        "loan_purpose",
+def _format_typologies(analysis: dict[str, Any]) -> str:
+    """Render typologies and confidence as Markdown."""
+    confidence = analysis.get("confidence_score", 0)
+    typologies = analysis.get("typologies", [])
+
+    if confidence >= 70:
+        conf_color = "🔴"
+        conf_label = "HIGH"
+    elif confidence >= 40:
+        conf_color = "🟡"
+        conf_label = "MEDIUM"
+    else:
+        conf_color = "🟢"
+        conf_label = "LOW"
+
+    lines = [
+        f"### {conf_color} Confidence: **{confidence}/100** ({conf_label})",
+        "",
+        "### Identified Typologies",
     ]
-    result = predict_credit(dict(zip(keys, inputs, strict=True)))
-    return (
-        result["default_probability"],
-        result["risk_grade"],
-        result["recommended_action"],
-        ", ".join(result["key_risk_factors"]),
-    )
+    for typ in typologies:
+        lines.append(f"- ⚠️ **{typ}**")
+    if not typologies:
+        lines.append("- ✅ No significant typologies identified")
+
+    return "\n".join(lines)
 
 
-def _kyc_predict(*inputs: object) -> tuple[float, str, list[str]]:
-    keys = [
-        "application_id",
-        "id_document_age_days",
-        "address_match_score",
-        "name_vs_id_match_score",
-        "selfie_liveness_score",
-        "num_accounts_same_address",
-        "phone_age_days",
-        "email_domain_risk",
-        "ip_country_vs_id_country_match",
-        "velocity_applications_7d",
-    ]
-    result = predict_kyc(dict(zip(keys, inputs, strict=True)))
-    return (
-        result["anomaly_score"],
-        _verdict_markup(result["verdict"]),
-        result["flagged_signals"],
-    )
+def _run_investigation(alert_selection: str) -> tuple[Any, str, str, str, str, str]:
+    """Wrapper called by the Gradio button."""
+    alert_id = alert_selection.split(":")[0].strip()
+    result = run_investigation(alert_id)
+
+    profile = result.get("profile", {})
+    model_scores = result.get("model_scores", {})
+    analysis = result.get("analysis", {})
+
+    # Build display-safe profile (exclude the label key)
+    display_profile = {
+        "transaction_fraud": profile.get("transaction_fraud", {}),
+        "kyc_identity": profile.get("kyc_identity", {}),
+        "sanctions_pep": profile.get("sanctions_pep", {}),
+    }
+
+    profile_json = json.dumps(display_profile, indent=2)
+    scores_md = _format_model_scores(model_scores)
+    typologies_md = _format_typologies(analysis)
+    chain_of_thought = analysis.get("chain_of_thought", "")
+    sar_draft = analysis.get("sar_draft", "")
+    latency = f"⏱️ Investigation completed in **{result.get('latency_ms', 0)}ms**"
+
+    return profile_json, scores_md, typologies_md, chain_of_thought, sar_draft, latency
 
 
-def _sanctions_screen(query_name: str, country: str) -> tuple[bool, dict[str, object], pd.DataFrame, str]:
-    result = screen_sanctions({"query_name": query_name, "country": country or None})
-    matches = pd.DataFrame(result["all_matches"])
-    risk_level = result["best_match"]["risk_level"]
-    return result["match_found"], result["best_match"], matches, risk_level
+# ---------------------------------------------------------------------------
+# Custom CSS for premium look
+# ---------------------------------------------------------------------------
+
+CUSTOM_CSS = """
+/* Global overrides for premium feel */
+.gradio-container {
+    max-width: 1400px !important;
+    margin: 0 auto !important;
+}
+
+/* Header styling */
+#dashboard-header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
+    border-radius: 16px;
+    padding: 28px 36px;
+    margin-bottom: 16px;
+    border: 1px solid rgba(99, 102, 241, 0.25);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
+}
+#dashboard-header h1 {
+    color: #f8fafc !important;
+    font-size: 1.6rem !important;
+    margin: 0 0 4px 0 !important;
+    letter-spacing: -0.02em;
+}
+#dashboard-header p {
+    color: #94a3b8 !important;
+    font-size: 0.95rem !important;
+    margin: 0 !important;
+}
+
+/* Control row */
+#control-row {
+    background: rgba(30, 41, 59, 0.5);
+    backdrop-filter: blur(12px);
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    border: 1px solid rgba(99, 102, 241, 0.15);
+}
+
+/* Column panels */
+.panel-left, .panel-right {
+    background: rgba(15, 23, 42, 0.35);
+    backdrop-filter: blur(8px);
+    border-radius: 12px;
+    padding: 20px;
+    border: 1px solid rgba(99, 102, 241, 0.12);
+    min-height: 600px;
+}
+
+/* Section labels */
+.section-header {
+    background: linear-gradient(90deg, rgba(99, 102, 241, 0.12), transparent);
+    border-left: 3px solid #6366f1;
+    padding: 8px 14px;
+    border-radius: 0 8px 8px 0;
+    margin-bottom: 12px;
+    font-weight: 600;
+    color: #c7d2fe;
+}
+
+/* SAR draft textbox */
+#sar-draft textarea {
+    border: 2px solid rgba(251, 191, 36, 0.3) !important;
+    border-radius: 8px !important;
+    background: rgba(251, 191, 36, 0.03) !important;
+}
+#sar-draft textarea:focus {
+    border-color: rgba(251, 191, 36, 0.6) !important;
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.1) !important;
+}
+
+/* Run button pulse */
+#run-btn {
+    background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+    border: none !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.02em !important;
+    transition: all 0.3s ease !important;
+    box-shadow: 0 2px 12px rgba(99, 102, 241, 0.3) !important;
+}
+#run-btn:hover {
+    transform: translateY(-1px) !important;
+    box-shadow: 0 4px 20px rgba(99, 102, 241, 0.45) !important;
+}
+
+/* Latency bar */
+#latency-bar {
+    text-align: center;
+    padding: 8px;
+}
+"""
 
 
-def _consultant_answer(question: str) -> tuple[str, str, int]:
-    result = ask_consultant({"question": question})
-    return result["answer"], result["source"], result["latency_ms"]
+# ---------------------------------------------------------------------------
+# Gradio Blocks
+# ---------------------------------------------------------------------------
 
+with gr.Blocks(
+    title="RiskOS Fraud Intelligence Suite - Investigator Dashboard",
+    theme=gr.themes.Soft(),
+    css=CUSTOM_CSS,
+) as gradio_app:
 
-def _load_example(payload: dict[str, object], ordered_keys: list[str]) -> list[object]:
-    return [payload[key] for key in ordered_keys]
-
-
-with gr.Blocks(title="Fraud Intelligence Suite", theme=gr.themes.Soft()) as gradio_app:
-    gr.Markdown(
+    # --- Header ---
+    gr.HTML(
         """
-        # Fraud Intelligence Suite
-        Five deterministic risk agents backed by FastAPI routes under `/api/v1/*`.
-        """
+        <div id="dashboard-header">
+            <h1>🔍 RiskOS Fraud Intelligence Suite</h1>
+            <p>Investigator Dashboard — Agentic Workflow for AML Case Management</p>
+        </div>
+        """,
     )
 
-    with gr.Tab("📊 Transaction Fraud Detection"):
-        fraud_keys = [
-            "transaction_id",
-            "amount",
-            "hour_of_day",
-            "is_international",
-            "merchant_category",
-            "transaction_velocity_1h",
-            "amount_vs_avg_ratio",
-            "is_new_device",
-            "distance_from_home_km",
-            "failed_attempts_before",
-            "account_age_days",
-        ]
-        fraud_inputs = [
-            gr.Textbox(label="transaction_id"),
-            gr.Number(label="amount"),
-            gr.Slider(label="hour_of_day", minimum=0, maximum=23, step=1),
-            gr.Checkbox(label="is_international"),
-            gr.Dropdown(label="merchant_category", choices=["electronics", "grocery", "wire_transfer", "restaurant", "travel"]),
-            gr.Number(label="transaction_velocity_1h"),
-            gr.Number(label="amount_vs_avg_ratio"),
-            gr.Checkbox(label="is_new_device"),
-            gr.Number(label="distance_from_home_km"),
-            gr.Number(label="failed_attempts_before"),
-            gr.Number(label="account_age_days"),
-        ]
-        with gr.Row():
-            fraud_load_safe = gr.Button("Load Safe Example")
-            fraud_load_risky = gr.Button("Load Fraud Example")
-            fraud_predict_button = gr.Button("Predict", variant="primary")
-        fraud_score = gr.Number(label="fraud_score")
-        fraud_verdict = gr.HTML(label="verdict")
-        fraud_top_features = gr.Dataframe(label="top_features", interactive=False)
-        fraud_drift = gr.Checkbox(label="drift_flag")
-        fraud_latency = gr.Number(label="latency_ms")
-
-        fraud_load_safe.click(lambda: _load_example(FRAUD_SAFE_EXAMPLE, fraud_keys), outputs=fraud_inputs)
-        fraud_load_risky.click(lambda: _load_example(FRAUD_RISKY_EXAMPLE, fraud_keys), outputs=fraud_inputs)
-        fraud_predict_button.click(
-            _fraud_predict,
-            inputs=fraud_inputs,
-            outputs=[fraud_score, fraud_verdict, fraud_top_features, fraud_drift, fraud_latency],
+    # --- Control row ---
+    with gr.Row(elem_id="control-row"):
+        alert_dropdown = gr.Dropdown(
+            choices=ALERT_CHOICES,
+            value=ALERT_CHOICES[0] if ALERT_CHOICES else None,
+            label="Select Alert Case",
+            interactive=True,
+            scale=3,
+        )
+        run_btn = gr.Button(
+            "🔍 Run Investigation",
+            variant="primary",
+            scale=1,
+            elem_id="run-btn",
         )
 
-    with gr.Tab("💳 Credit Risk Assessment"):
-        credit_keys = [
-            "applicant_id",
-            "credit_score",
-            "debt_to_income_ratio",
-            "employment_months",
-            "num_open_accounts",
-            "payment_history_missed",
-            "loan_amount",
-            "revolving_utilization",
-            "recent_hard_inquiries",
-            "collateral_value",
-            "loan_purpose",
-        ]
-        credit_inputs = [
-            gr.Textbox(label="applicant_id"),
-            gr.Slider(label="credit_score", minimum=300, maximum=850, step=1),
-            gr.Slider(label="debt_to_income_ratio", minimum=0.0, maximum=1.0, step=0.01),
-            gr.Number(label="employment_months"),
-            gr.Number(label="num_open_accounts"),
-            gr.Number(label="payment_history_missed"),
-            gr.Number(label="loan_amount"),
-            gr.Slider(label="revolving_utilization", minimum=0.0, maximum=1.0, step=0.01),
-            gr.Number(label="recent_hard_inquiries"),
-            gr.Number(label="collateral_value"),
-            gr.Dropdown(label="loan_purpose", choices=["mortgage", "personal", "auto", "consolidation", "business"]),
-        ]
-        with gr.Row():
-            credit_load_safe = gr.Button("Load Low-Risk Example")
-            credit_load_risky = gr.Button("Load High-Risk Example")
-            credit_predict_button = gr.Button("Predict", variant="primary")
-        credit_probability = gr.Number(label="default_probability")
-        credit_grade = gr.Textbox(label="risk_grade")
-        credit_action = gr.Textbox(label="recommended_action")
-        credit_factors = gr.Textbox(label="key_risk_factors")
+    # --- Latency bar ---
+    latency_display = gr.Markdown("", elem_id="latency-bar")
 
-        credit_load_safe.click(lambda: _load_example(LOW_RISK_CREDIT_EXAMPLE, credit_keys), outputs=credit_inputs)
-        credit_load_risky.click(lambda: _load_example(HIGH_RISK_CREDIT_EXAMPLE, credit_keys), outputs=credit_inputs)
-        credit_predict_button.click(
-            _credit_predict,
-            inputs=credit_inputs,
-            outputs=[credit_probability, credit_grade, credit_action, credit_factors],
-        )
+    # --- Main two-column layout ---
+    with gr.Row(equal_height=False):
 
-    with gr.Tab("🆔 KYC Identity Fraud Analysis"):
-        kyc_keys = [
-            "application_id",
-            "id_document_age_days",
-            "address_match_score",
-            "name_vs_id_match_score",
-            "selfie_liveness_score",
-            "num_accounts_same_address",
-            "phone_age_days",
-            "email_domain_risk",
-            "ip_country_vs_id_country_match",
-            "velocity_applications_7d",
-        ]
-        kyc_inputs = [
-            gr.Textbox(label="application_id"),
-            gr.Number(label="id_document_age_days"),
-            gr.Slider(label="address_match_score", minimum=0.0, maximum=1.0, step=0.01),
-            gr.Slider(label="name_vs_id_match_score", minimum=0.0, maximum=1.0, step=0.01),
-            gr.Slider(label="selfie_liveness_score", minimum=0.0, maximum=1.0, step=0.01),
-            gr.Number(label="num_accounts_same_address"),
-            gr.Number(label="phone_age_days"),
-            gr.Dropdown(label="email_domain_risk", choices=[1, 2, 3]),
-            gr.Checkbox(label="ip_country_vs_id_country_match"),
-            gr.Number(label="velocity_applications_7d"),
-        ]
-        with gr.Row():
-            kyc_load_safe = gr.Button("Load Safe Example")
-            kyc_load_risky = gr.Button("Load High-Risk Example")
-            kyc_predict_button = gr.Button("Predict", variant="primary")
-        kyc_score = gr.Number(label="anomaly_score")
-        kyc_verdict = gr.HTML(label="verdict")
-        kyc_signals = gr.JSON(label="flagged_signals")
+        # ===== LEFT COLUMN: Data Aggregation View =====
+        with gr.Column(scale=1, elem_classes=["panel-left"]):
+            gr.HTML('<div class="section-header">📁 Data Aggregation View — Source Truth</div>')
 
-        kyc_load_safe.click(lambda: _load_example(KYC_SAFE_EXAMPLE, kyc_keys), outputs=kyc_inputs)
-        kyc_load_risky.click(lambda: _load_example(KYC_RISKY_EXAMPLE, kyc_keys), outputs=kyc_inputs)
-        kyc_predict_button.click(_kyc_predict, inputs=kyc_inputs, outputs=[kyc_score, kyc_verdict, kyc_signals])
+            gr.Markdown("#### Alert Profile (Raw Inputs)")
+            profile_display = gr.Code(
+                label="Alert Profile",
+                language="json",
+                interactive=False,
+                lines=18,
+            )
 
-    with gr.Tab("🌍 Sanctions & PEP Screening"):
-        sanctions_query = gr.Textbox(label="query_name")
-        sanctions_country = gr.Textbox(label="country", placeholder="Optional country context")
-        sanctions_examples = gr.Examples(
-            examples=[["John Smith", ""], ["Mohammed Ali", ""], ["Mohamad Ali", ""]],
-            inputs=[sanctions_query, sanctions_country],
-        )
-        sanctions_button = gr.Button("Screen", variant="primary")
-        sanctions_found = gr.Checkbox(label="match_found")
-        sanctions_best = gr.JSON(label="best_match")
-        sanctions_all = gr.Dataframe(label="all_matches", interactive=False)
-        sanctions_risk = gr.Textbox(label="risk_level")
-        sanctions_button.click(
-            _sanctions_screen,
-            inputs=[sanctions_query, sanctions_country],
-            outputs=[sanctions_found, sanctions_best, sanctions_all, sanctions_risk],
-        )
+            gr.Markdown("#### Model Scores")
+            scores_display = gr.Markdown(
+                value="*Select an alert case and run an investigation to see model scores.*",
+            )
 
-    with gr.Tab("💬 AI-Powered Risk Consultant"):
-        consultant_question = gr.Textbox(label="question", lines=4)
-        gr.Examples(
-            examples=[
-                ["What are the top 5 signals of synthetic identity fraud?"],
-                ["How do I reduce false positives in transaction fraud detection?"],
-                ["What is the difference between PEP screening and sanctions screening?"],
-                ["What velocity rules are most effective for card fraud?"],
-                ["What KYC checks are required under FATF guidelines?"],
-            ],
-            inputs=[consultant_question],
-        )
-        consultant_button = gr.Button("Ask", variant="primary")
-        consultant_answer = gr.Textbox(label="answer", lines=6)
-        consultant_source = gr.Textbox(label="source")
-        consultant_latency = gr.Number(label="latency_ms")
-        consultant_button.click(
-            _consultant_answer,
-            inputs=[consultant_question],
-            outputs=[consultant_answer, consultant_source, consultant_latency],
-        )
+        # ===== RIGHT COLUMN: Agentic Workflow View =====
+        with gr.Column(scale=1, elem_classes=["panel-right"]):
+            gr.HTML('<div class="section-header">🤖 Agentic Workflow View — AI Analysis</div>')
 
+            gr.Markdown("#### Typologies & Confidence")
+            typologies_display = gr.Markdown(
+                value="*Awaiting investigation...*",
+            )
+
+            gr.Markdown("#### Chain of Thought")
+            chain_display = gr.Textbox(
+                label="Agent Reasoning",
+                interactive=False,
+                lines=12,
+                max_lines=20,
+            )
+
+            gr.Markdown("#### 📝 SAR Draft — *Review and edit before final sign-off*")
+            sar_display = gr.Textbox(
+                label="SAR Draft (Editable)",
+                interactive=True,
+                lines=14,
+                max_lines=25,
+                elem_id="sar-draft",
+            )
+
+    # --- Wire button ---
+    run_btn.click(
+        fn=_run_investigation,
+        inputs=[alert_dropdown],
+        outputs=[
+            profile_display,
+            scores_display,
+            typologies_display,
+            chain_display,
+            sar_display,
+            latency_display,
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Mount & serve
+# ---------------------------------------------------------------------------
 
 app = gr.mount_gradio_app(fastapi_app, gradio_app, path="/")
-
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=7860)
