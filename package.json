@@ -1,0 +1,24 @@
+{
+  "name": "riskos-fraud-intelligence",
+  "version": "1.0.0",
+  "description": "--- title: AML-intelligence-suite emoji: \"🔍\" colorFrom: red colorTo: yellow sdk: gradio sdk_version: \"4.44.0\" python_version: \"3.12\" app_file: app.py pinned: false ---",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Souptik96/riskos-fraud-intelligence.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Souptik96/riskos-fraud-intelligence/issues"
+  },
+  "homepage": "https://github.com/Souptik96/riskos-fraud-intelligence#readme"
+}

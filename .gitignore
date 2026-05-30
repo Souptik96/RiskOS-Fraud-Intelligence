@@ -8,3 +8,7 @@ env/
 *.db
 *.sqlite
 *.pdf
+node_modules/
+*.log
+app.log
+app_err.log
