@@ -326,7 +326,7 @@ from starlette.responses import RedirectResponse
 # we mount Gradio to "/ui" and redirect the root to "/ui".
 # This leaves the FastAPI router (and our /mcp sub-mount) perfectly intact!
 app = fastapi_app
-app = gr.mount_gradio_app(app, gradio_app, path="/ui")
+app = gr.mount_gradio_app(app, gradio_app, path="/ui", root_path="/ui")
 
 @app.get("/")
 def root_redirect(request: Request):
