@@ -219,7 +219,7 @@ CUSTOM_CSS = """
 # ---------------------------------------------------------------------------
 
 with gr.Blocks(
-    title="RiskOS Fraud Intelligence Suite - Investigator Dashboard",
+    title="AML-intelligence-suite - Investigator Dashboard",
     theme=gr.themes.Soft(),
     css=CUSTOM_CSS,
 ) as gradio_app:
@@ -228,7 +228,7 @@ with gr.Blocks(
     gr.HTML(
         """
         <div id="dashboard-header">
-            <h1>🔍 RiskOS Fraud Intelligence Suite</h1>
+            <h1>🔍 AML-intelligence-suite</h1>
             <p>Investigator Dashboard — Agentic Workflow for AML Case Management</p>
         </div>
         """,
