@@ -1,16 +1,4 @@
----
-title: Fraud Intelligence Suite
-emoji: "🔍"
-colorFrom: red
-colorTo: yellow
-sdk: gradio
-sdk_version: "4.44.0"
-python_version: "3.12"
-app_file: app.py
-pinned: false
----
-
-# 🔍 RiskOS Fraud Intelligence Suite
+# 🔍 AML-intelligence-suite
 
 > Multi-agent AI system for real-time fraud detection, credit risk assessment,
 > KYC identity verification, and sanctions screening.
@@ -20,14 +8,14 @@ pinned: false
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.111-green?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
-**Live Demo:** https://huggingface.co/spaces/soupstick/fraud-detector-app
-**API Docs:** https://soupstick-fraud-detector-app.hf.space/docs
+**Live Demo:** https://huggingface.co/spaces/soupstick/aml-intelligence-app
+**API Docs:** https://soupstick-aml-intelligence-app.hf.space/docs
 
 ---
 
 ## What This Is
 
-RiskOS Fraud Intelligence Suite is a production-grade multi-agent system that detects fraudulent transactions, assesses credit risk, validates KYC identities, and screens against sanctions/PEP lists. It's designed for fintech platforms, payment processors, and financial institutions that need real-time risk assessment with sub-100ms latency.
+AML-intelligence-suite is a production-grade multi-agent system that detects fraudulent transactions, assesses credit risk, validates KYC identities, and screens against sanctions/PEP lists. It's designed for fintech platforms, payment processors, and financial institutions that need real-time risk assessment with sub-100ms latency.
 
 The system uses ensemble ML models (XGBoost, LightGBM, IsolationForest) optimized for high recall and interpretable feature contributions, plus fuzzy matching for sanctions screening and an LLM-powered risk consultant for operational support.
 
@@ -74,7 +62,7 @@ Hosted: HuggingFace Spaces (CPU)
 ### Transaction Fraud Detection
 
 ```bash
-curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/fraud/predict \
+curl -X POST https://soupstick-aml-intelligence-app.hf.space/api/v1/fraud/predict \
   -H "Content-Type: application/json" \
   -d '{
     "transaction_id": "test-001",
@@ -104,7 +92,7 @@ curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/fraud/predict 
 ### Credit Risk Assessment
 
 ```bash
-curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/credit/predict \
+curl -X POST https://soupstick-aml-intelligence-app.hf.space/api/v1/credit/predict \
   -H "Content-Type: application/json" \
   -d '{
     "application_id": "app-001",
@@ -134,7 +122,7 @@ curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/credit/predict
 ### KYC Identity Verification
 
 ```bash
-curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/kyc/predict \
+curl -X POST https://soupstick-aml-intelligence-app.hf.space/api/v1/kyc/predict \
   -H "Content-Type: application/json" \
   -d '{
     "kyc_id": "kyc-001",
@@ -162,7 +150,7 @@ curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/kyc/predict \
 ### Sanctions & PEP Screening
 
 ```bash
-curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/sanctions/screen \
+curl -X POST https://soupstick-aml-intelligence-app.hf.space/api/v1/sanctions/screen \
   -H "Content-Type: application/json" \
   -d '{
     "screening_id": "screen-001",
@@ -184,7 +172,7 @@ curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/sanctions/scre
 ### Risk Consultant
 
 ```bash
-curl -X POST https://soupstick-fraud-detector-app.hf.space/api/v1/consultant/ask \
+curl -X POST https://soupstick-aml-intelligence-app.hf.space/api/v1/consultant/ask \
   -H "Content-Type: application/json" \
   -d '{
     "question": "What is a synthetic identity fraud?"
